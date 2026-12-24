@@ -7,7 +7,7 @@ const sign = v => (v > 0 ? '+' : v < 0 ? '−' : '') + m(Math.abs(v));
 const MAPCOL = ['#257de0', '#f47230', '#00a888', '#d28e05', '#e24d8b', '#008a17', '#6a4ce2', '#ec4647', '#777777'];
 
 const snapText = $('snapnote').textContent;
-let files = [], nextId = 0, check = null, res = null, used = [], spots = [], allSpots = false, isExample = false, snapped = null, run = 0;
+let files = [], nextId = 0, check = null, res = null, used = [], spots = [], ignored = [], allSpots = false, isExample = false, snapped = null, run = 0;
 
 /* ---------- reading files ---------- */
 function parse(text, name) {
@@ -40,7 +40,7 @@ async function addFiles(list) {
       push(t);
     } catch (e) { bad.push(`${f.name} ${e.message}.`); }
   }
-  note(bad.join('\n')); if (files.length && location.hash) history.pushState(null, '', location.pathname + location.search); refresh(true);
+  note(bad.join('\n')); if (files.length) go('results'); refresh(true);
 }
 function push(t) { const taken = new Set(files.map(f => f.color)); let c = 0; while (c < 8 && taken.has(c)) c++; files.push({ ...t, id: nextId++, color: c, on: null }); }
 function note(s) { $('note').textContent = s; $('note').hidden = !s; }
@@ -65,7 +65,7 @@ async function refresh(refit) {
     used = files.filter(f => f.on === null ? f.fits : f.on); drawFiles();
     if (used.length < 2) {
       document.body.classList.add('empty'); clearMap(); $('spots').innerHTML = '';
-      $('answer').innerHTML = `<p class="lead">${files.length < 2 ? 'One file loaded. Add at least one more recording of the same route.' : 'These files don’t overlap enough to estimate a route.'}</p>${files.length > 1 ? '<p>Two files need to share at least half of the shorter one’s length, within 40 m. You can still switch files on by hand below.</p>' : ''}`;
+      $('answer').innerHTML = `<p class="lead">${files.length < 2 ? 'One file loaded. Add at least one more recording of the same route.' : 'These files don’t overlap enough to estimate a route.'}</p>${files.length > 1 ? '<p>Two files need to share at least half of the shorter one’s length, within 25 m. You can still switch files on by hand below.</p>' : ''}`;
       return;
     }
     const r = await job({ tracks: used.map(slim) }, t => { if (mine === run && $('busy')) $('busy').textContent = t; }); if (mine !== run) return;
@@ -90,12 +90,15 @@ function drawFiles() {
 }
 
 function drawAll(refit) {
+  if (document.body.dataset.view !== 'results') { drawFiles(); return; }
   drawFiles(); drawAnswer(); drawTable(); drawSpots(); drawMap(refit); drawCharts();
 }
 function drawAnswer() {
   const r = res, xy = med(r.conf), z = r.vert && med(r.vert.conf), gps = r.vote.filter(Boolean).length, lim = +$('limit').value;
   let over = 0; for (const v of r.spread) if (v >= lim) over++; over /= r.spread.length;
   const warn = [];
+  const off = r.files.reduce((a, f) => a + f.ignored, 0);
+  if (off > 20) warn.push(`${km(off)} of recording was ignored because it runs more than ${LIMIT} m from the other files. It is listed under Biggest differences.`);
   if (gps === 2) warn.push('With two recordings the route is simply the line between them. A third would show which one to trust.');
   if (used.filter(f => !f.traced).length < 2) warn.push('Fewer than two of these are GPS recordings, so traced files are being counted as if they were.');
   const span = f => { const t = f.pts.map(p => p.t).filter(Number.isFinite); return t.length ? [t[0], t.at(-1)] : null; }, rec = used.filter((_, k) => r.vote[k]).map(span).filter(Boolean);
@@ -112,7 +115,7 @@ function rng(a, d) { if (!a.length) return '–'; const x = Math.min(...a).toFix
 
 function drawTable() {
   const r = res;
-  $('table').innerHTML = `<thead><tr><th>File</th><th>Typical sideways<br>difference</th><th>95% of points<br>within</th><th>Worst</th><th>Height<br>offset</th><th>Climb</th><th>Distance</th><th>Route<br>covered</th><th>Say in<br>the route</th></tr></thead><tbody>` +
+  $('table').innerHTML = `<thead><tr><th>File</th><th>Typical sideways<br>difference</th><th>95% of points<br>within</th><th>Worst</th><th>Height<br>offset</th><th>Climb</th><th>Distance</th><th>Route<br>compared</th><th>Say in<br>the route</th></tr></thead><tbody>` +
     used.map((f, k) => [f, r.files[k], k]).sort((a, b) => a[1].typical - b[1].typical).map(([f, x, k]) => `<tr><td><i style="background:var(--f${f.color})"></i>${esc(f.name)}</td><td>${m(x.typical)} m</td><td>${m(x.p95)} m</td><td>${m(x.worst)} m</td><td>${x.z ? sign(x.z.bias) + ' m' : '–'}</td><td>${x.z ? Math.round(x.z.climb) + ' m' : '–'}</td><td>${km(x.len)}</td><td>${pct(x.cover)}</td><td>${r.vote[k] ? pct(x.share) : 'none'}</td></tr>`).join('') +
     `<tr class="est"><td>Estimated route</td><td></td><td></td><td></td><td></td><td>${r.vert ? Math.round(r.vert.climb) + ' m' : '–'}</td><td>${km(r.length)}</td><td></td><td></td></tr></tbody>`;
 }
@@ -121,45 +124,98 @@ function drawSpots() {
   const lim = +$('limit').value; $('limitv').textContent = lim; spots = findSpots(res, lim);
   const nm = k => esc(used[k].name), show = allSpots ? spots : spots.slice(0, 8);
   const say = s => { const [a, b] = s.who;
-    if (s.kind === 'left') return `${nm(a.k)} left the route here or has a gap in its recording. It is ignored for this stretch.`;
-    if (s.kind === 'missing') return `${nm(a.k)} does not cover this end of the route.`;
     if (s.kind === 'traced') return `${nm(a.k)} was drawn this far from the estimated route.`;
     if (s.who.length === 2) return `${nm(a.k)} and ${nm(b.k)} disagree. Nothing here says which is right.`;
     return a.d > 1.6 * b.d ? `${nm(a.k)} is the odd one out, ${m(a.d)} m from the estimate. Closest is ${nm(s.who.at(-1).k)}.` : `The files are spread out, so the true line is uncertain. Furthest off is ${nm(a.k)}.`; };
-  $('spots').innerHTML = show.map((s, i) => `<li><button data-spot="${i}"><span class="n">${i + 1}</span><span>${km(res.s[s.a])}${res.s[s.b] - res.s[s.a] > 15 ? ' to ' + km(res.s[s.b]) : ''}</span><span class="m">${s.kind === 'missing' ? 'missing' : m(s.size) + ' m'}</span><span class="w">${say(s)}${s.kind === 'spread' ? ` Estimate here: ±${m(res.conf[s.at])} m.` : ''}</span></button></li>`).join('') || `<li class="sub">No stretch differs by more than ${lim} m.</li>`;
+  $('spots').innerHTML = show.map((s, i) => `<li><button data-spot="${i}"><span class="n">${i + 1}</span><span>${km(res.s[s.a])}${res.s[s.b] - res.s[s.a] > 15 ? ' to ' + km(res.s[s.b]) : ''}</span><span class="m">${m(s.size) + ' m'}</span><span class="w">${say(s)}${s.kind === 'spread' ? ` Estimate here: ±${m(res.conf[s.at])} m.` : ''}</span></button></li>`).join('') || `<li class="sub">No stretch differs by more than ${lim} m.</li>`;
+  ignored = findIgnored(res); $('skipbox').hidden = !ignored.length;
+  if (ignored.length) {
+    $('skipsum').textContent = `${ignored.length} ${ignored.length === 1 ? 'stretch' : 'stretches'} ignored`;
+    $('skips').innerHTML = ignored.map((s, i) => `<li><button data-skip="${i}"><span class="sw" style="background:var(--f${used[s.k].color})"></span><span>${nm(s.k)}</span><span class="m">${km(res.s[s.b] - res.s[s.a])}</span><span class="w">${km(res.s[s.a])} to ${km(res.s[s.b])}. ${s.kind === 'route' ? `More than ${LIMIT} m from the ${used.length > 2 ? 'other files' : 'other file'}, up to ${m(s.size)} m from the route.` : 'Nothing recorded here.'}</span></button></li>`).join('');
+  }
   $('more').hidden = spots.length <= 8; $('more').textContent = allSpots ? 'Show the worst 8' : `Show all ${spots.length}`;
 }
 
 /* ---------- map ---------- */
-let map = null, tiles, layer, dot;
+let map = null, layer, dot, bases = {}, baseNow = null;
+const night = matchMedia('(prefers-color-scheme: dark)');
+const NEAR_M = 12, FAR_M = LIMIT;       // files closer than this get no colour; this far apart or more is full red
+const heat = v => Math.max(0, Math.min(1, (v - NEAR_M) / (FAR_M - NEAR_M)));
+const RAMP = [[255, 176, 160], [246, 82, 70], [196, 0, 34]];
+const red = (t, a = 1) => { const q = t * 2, i = Math.min(1, Math.floor(q)), w = q - i; return `rgba(${RAMP[i].map((c, k) => Math.round(c + w * (RAMP[i + 1][k] - c))).join(',')},${a})`; };
 function initMap() {
   if (map) return; map = L.map('map', { preferCanvas: true, zoomSnap: .25 }); map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
-  tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, opacity: .6, referrerPolicy: 'strict-origin-when-cross-origin', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' });
+  bases = {
+    plain: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }),
+    satellite: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 21, maxNativeZoom: 18, attribution: 'Powered by <a href="https://www.esri.com">Esri</a> | Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community' })
+  };
   layer = L.layerGroup().addTo(map); L.control.scale({ imperial: true }).addTo(map);
-  if ($('base').checked) tiles.addTo(map);
+  map.on('zoomend', () => res && drawMap()); setBase();
+}
+function setBase() {
+  const v = document.querySelector('[name=base]:checked').value; $('map').dataset.base = v; if (!map) return;
+  if (baseNow) baseNow.remove(); baseNow = bases[v] || null; if (baseNow) baseNow.addTo(map).bringToBack();
 }
 function clearMap() { if (layer) layer.clearLayers(); }
-const confCol = v => v < 5 ? '#141414' : v < 10 ? '#8a5a00' : '#c42f2f';
 function runsOf(n, f) { const o = []; let a = 0; for (let i = 1; i <= n; i++) if (i === n || f(i) !== f(a)) { o.push([a, Math.min(n - 1, i), f(a)]); a = i; } return o; }
+
+// Moving average that skips missing values and keeps them missing.
+function mean(v, w, out = new Float64Array(v.length)) {
+  const n = v.length; let s = 0, c = 0, a = 0, b = -1;
+  for (let i = 0; i < n; i++) { while (b < Math.min(n - 1, i + w)) if (!isNaN(v[++b])) { s += v[b]; c++; } while (a < i - w) { if (!isNaN(v[a])) { s -= v[a]; c--; } a++; } out[i] = isNaN(v[i]) ? NaN : s / c; }
+  return out;
+}
+
+// How much wider than life to draw the gaps, so a 20 m difference can be seen on a 5 km route.
+// Stretches where the files agree are left alone, and the effect fades to nothing as you zoom in.
+function gaps() {
+  const r = res, n = r.apart.length, sm = new Float64Array(n), mpp = 40075016 * Math.cos(r.proj.lat * Math.PI / 180) / 256 / 2 ** map.getZoom(), target = 32 * mpp, w = Math.max(1, Math.round(Math.max(15, 5 * mpp) / r.h));
+  mean(r.apart, w, sm);
+  const top = $('stretch').checked ? Math.max(1, Math.min(12, target / FAR_M)) : 1;
+  const gain = sm.map(v => { const t = Math.max(0, Math.min(1, (v - NEAR_M * .8) / (NEAR_M * .5))); return 1 + (Math.max(1, Math.min(top, target / Math.max(v, 1))) - 1) * t * t * (3 - 2 * t); });
+  // Wider-than-life gaps would turn every wobble into a spike, so the drawn offsets are smoothed to match the zoom.
+  const w2 = top > 1.05 ? Math.max(1, Math.round(5 * mpp / r.h)) : 0;
+  const only = (v, k) => Float64Array.from(v, (x, i) => r.ok[k][i] ? x : NaN);
+  const shift = r.shift.map((s, k) => ({ dx: only(s.dx, k), dy: only(s.dy, k) })).map(s => w2 ? { dx: mean(s.dx, w2), dy: mean(s.dy, w2) } : s);
+  let most = 1; for (const g of gain) if (g > most) most = g;
+  return { sm, gain, shift, top: most };
+}
+
 function drawMap(refit) {
-  initMap(); map.invalidateSize(); layer.clearLayers(); dot = null; const R = res.route.map(p => [p.lat, p.lon]);
-  if (refit || !map._loaded) map.fitBounds(L.latLngBounds(R), { padding: [24, 24], animate: false });
-  const show = allSpots ? spots : spots.slice(0, 8);
-  for (const s of show) if (s.kind !== 'missing') L.polyline(R.slice(Math.max(0, s.a - 2), s.b + 3), { color: '#ff5a4f', weight: 24, opacity: .35, interactive: false }).addTo(layer);
-  if ($('showfiles').checked) used.forEach(f => { let seg = []; const lines = [seg]; for (const p of f.pts) { if (p.gap) lines.push(seg = []); seg.push([p.lat, p.lon]); } L.polyline(lines, { color: MAPCOL[f.color], weight: 2, opacity: .9, dashArray: f.traced ? '6 5' : null, smoothFactor: .5 }).bindTooltip(esc(f.name), { sticky: true }).addTo(layer); });
-  L.polyline(R, { color: '#fff', weight: 7, opacity: .95, interactive: false }).addTo(layer);
-  if ($('showband').checked) for (const [a, b, c] of runsOf(R.length, i => confCol(res.conf[i]))) L.polyline(R.slice(a, b + 1), { color: c, weight: 4, interactive: false }).addTo(layer);
-  else L.polyline(R, { color: '#141414', weight: 4, interactive: false }).addTo(layer);
-  if (snapped) L.polyline(snapped.route.map(p => [p.lat, p.lon]), { color: '#a0148c', weight: 3, dashArray: '8 6', interactive: false }).addTo(layer);
-  show.forEach((s, i) => { if (s.kind !== 'missing') L.marker(R[s.at], { icon: L.divIcon({ className: 'pin', html: String(i + 1), iconSize: [27, 27], iconAnchor: [-4, 31] }), keyboard: false }).on('click', () => goSpot(i)).addTo(layer); });
-  $('key').innerHTML = ($('showband').checked ? [['#141414', 'Good to 5 m'], ['#8a5a00', '5 to 10 m'], ['#c42f2f', 'worse than 10 m']] : [['#141414', 'Estimated route']]).concat([['rgba(255,90,79,.45)', 'Files disagree']], snapped ? [['#a0148c', 'Snap suggestion']] : []).map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('');
+  initMap(); map.invalidateSize(); const r = res, P = r.route, n = P.length, R = P.map(p => [p.lat, p.lon]);
+  // Fitting can change the zoom, which redraws by itself, so fit first.
+  if (refit || !map._loaded) { map.fitBounds(L.latLngBounds(R), { padding: [30, 30], animate: false }); }
+  layer.clearLayers(); dot = null;
+  const { sm, gain, shift, top } = gaps(), dark = $('map').dataset.base === 'satellite' || night.matches, ink = dark ? '#fff' : '#141414', edge = dark ? 'rgba(0,0,0,.55)' : '#fff';
+  const put = (k, i) => [P[i].lat + shift[k].dy[i] * gain[i] * r.proj.y, P[i].lon + shift[k].dx[i] * gain[i] * r.proj.x];
+  const level = i => Math.round(heat(sm[i]) * 24), show = allSpots ? spots : spots.slice(0, 8);
+
+  // The spread: the area between the outermost files, redder as they move apart.
+  const normal = i => { const a = r.X[Math.max(0, i - 2)], b = r.X[Math.min(n - 1, i + 2)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[1] - a[1]) / l, -(b[0] - a[0]) / l]; };
+  const outer = i => { const [x, y] = normal(i); let lo = null, hi = null, a = 0, b = 0; shift.forEach((s, k) => { const v = s.dx[i] * x + s.dy[i] * y; if (!r.ok[k][i] || !Number.isFinite(v)) return; if (lo === null || v < a) { a = v; lo = k; } if (hi === null || v > b) { b = v; hi = k; } }); return lo === null ? [R[i], R[i]] : [put(lo, i), put(hi, i)]; };
+  for (const [a, b, l] of runsOf(n, level)) if (l) {
+    const left = [], right = []; for (let i = a; i <= b; i++) { const [p, q] = outer(i); left.push(p); right.push(q); }
+    L.polygon(left.concat(right.reverse()), { stroke: false, fillColor: red(l / 24), fillOpacity: .3 + .3 * l / 24, interactive: false, smoothFactor: 0 }).addTo(layer);
+  }
+  if ($('showfiles').checked) used.forEach((f, k) => {
+    const lines = []; let seg = null;
+    for (let i = 0; i < n; i++) if (Number.isFinite(shift[k].dx[i])) { if (!seg) lines.push(seg = []); seg.push(put(k, i)); } else seg = null;
+    for (const g of ignored) if (g.k === k && g.kind === 'route') L.polyline(Array.from({ length: Math.min(n - 1, g.b + 1) - Math.max(0, g.a - 1) + 1 }, (_, q) => Math.max(0, g.a - 1) + q).filter(i => Number.isFinite(r.shift[k].dx[i])).map(i => [P[i].lat + r.shift[k].dy[i] * r.proj.y, P[i].lon + r.shift[k].dx[i] * r.proj.x]), { color: dark ? '#b9c4c0' : '#7c8783', weight: 2, dashArray: '2 6', smoothFactor: .5 }).bindTooltip(`${esc(f.name)}: ignored here`, { sticky: true }).addTo(layer);
+    L.polyline(lines, { color: MAPCOL[f.color], weight: 2.2, opacity: 1, dashArray: f.traced ? '6 5' : null, smoothFactor: .5 }).bindTooltip(esc(f.name), { sticky: true }).addTo(layer);
+  });
+  L.polyline(R, { color: edge, weight: 6.5, interactive: false }).addTo(layer);
+  L.polyline(R, { color: ink, weight: 3.5, interactive: false }).addTo(layer);
+  for (const [a, b, l] of runsOf(n, level)) if (l) L.polyline(R.slice(a, b + 1), { color: red(l / 24), weight: 4, interactive: false, smoothFactor: .5 }).addTo(layer);
+  if (snapped) L.polyline(snapped.route.map(p => [p.lat, p.lon]), { color: dark ? '#d9ff43' : '#a0148c', weight: 3, dashArray: '8 6', interactive: false }).addTo(layer);
+  show.forEach((s, i) => { L.marker(R[s.at], { icon: L.divIcon({ className: 'pin', html: String(i + 1), iconSize: [27, 27], iconAnchor: [-4, 31] }), keyboard: false }).on('click', () => goSpot(i)).addTo(layer); });
+  $('key').innerHTML = `<span class="ramp">Within ${NEAR_M} m<i></i>${FAR_M} m apart</span>${ignored.some(g => g.kind === 'route') ? '<span><i class="dots"></i>Ignored, different route</span>' : ''}${snapped ? `<span><i style="background:${dark ? '#8aa31f' : '#a0148c'}"></i>Snap suggestion</span>` : ''}<span>${top > 1.05 ? `Gaps drawn up to ${top < 3 ? top.toFixed(1) : Math.round(top)}× wider than life so you can see them. Zoom in for true scale.` : 'Gaps drawn at true scale.'}</span>`;
 }
 function mark(i) {
   if (!map || !res) return; const p = i === null ? null : res.route[i];
   if (!p) { if (dot) { dot.remove(); dot = null; } return; }
   if (!dot) dot = L.circleMarker(p, { radius: 8, color: '#0c2a25', weight: 3, fillColor: '#d9ff43', fillOpacity: 1, interactive: false }).addTo(layer); else dot.setLatLng(p);
 }
-function goSpot(i) { const s = spots[i]; if (!s) return; const a = Math.max(0, s.a - 15), b = s.b + 15; map.fitBounds(L.latLngBounds(res.route.slice(a, b).map(p => [p.lat, p.lon])), { padding: [40, 40], maxZoom: 18.5 }); mark(s.at); if (innerWidth <= 940) $('mapwrap').scrollIntoView({ block: 'start' }); }
+function goSpot(i, list = spots) { const s = list[i]; if (!s) return; const a = Math.max(0, s.a - 15), b = s.b + 15; map.fitBounds(L.latLngBounds(res.route.slice(a, b).map(p => [p.lat, p.lon])), { padding: [40, 40], maxZoom: 18.5 }); mark(s.at); if (innerWidth <= 940) $('mapwrap').scrollIntoView({ block: 'start' }); }
 
 /* ---------- charts ---------- */
 const nice = (lo, hi, n) => { const w = (hi - lo) / n || 1, p = 10 ** Math.floor(Math.log10(w)), s = [1, 2, 5, 10].map(q => q * p).find(q => q >= w), o = []; for (let v = Math.ceil(lo / s) * s; v <= hi + 1e-9; v += s) o.push(+v.toFixed(6)); return o; };
@@ -182,7 +238,7 @@ function drawCharts() {
   const top = Math.min(60, Math.max(12, ...r.files.map(f => f.worst), Math.max(...r.conf)) * 1.05);
   const row = (f, t) => `<i style="background:${col(f)}"></i>${esc(f.name.length > 26 ? f.name.slice(0, 25) + '…' : f.name)}: ${t}<br>`;
   chart($('c1'), 230, used.map((f, k) => ({ v: r.off[k], ok: r.ok[k], c: col(f), dash: f.traced })), Array.from(r.conf, v => [-v, v]), -top, top, { label: 'Sideways difference of each file from the estimated route' },
-    i => used.map((f, k) => row(f, r.ok[k][i] ? `${m(Math.abs(r.off[k][i]))} m ${r.off[k][i] > 0 ? 'right' : 'left'}` : 'not here')).join('') + `Estimate ±${m(r.conf[i])} m`);
+    i => used.map((f, k) => row(f, r.ok[k][i] ? `${m(Math.abs(r.off[k][i]))} m ${r.off[k][i] > 0 ? 'right' : 'left'}` : Number.isFinite(r.shift[k].dx[i]) ? 'ignored' : 'not here')).join('') + `Estimate ±${m(r.conf[i])} m`);
   const has = !!r.vert; $('c2').hidden = !has; $('elesub').textContent = has ? 'Metres above sea level: each file, the estimate in bold, and its likely error in grey.' : 'None of these files contain elevation.';
   if (!has) return;
   const v = r.vert, mid = med(v.z); let lo = Infinity, hi = -Infinity;
@@ -215,15 +271,17 @@ $('unsnap').onclick = () => { snapped = null; $('snapacts').hidden = true; $('sn
 
 /* ---------- events ---------- */
 $('pick').onchange = e => { const l = [...e.target.files]; e.target.value = ''; if (l.length) addFiles(l); };
-$('clear').onclick = () => { files = []; used = []; isExample = false; note(''); refresh(); };
-$('example').onclick = () => { if (location.hash) history.pushState(null, '', location.pathname + location.search); files = []; exampleFiles().forEach(push); isExample = true; note(''); refresh(true); };
+$('clear').onclick = () => { files = []; used = []; isExample = false; note(''); go(''); refresh(); };
+$('example').onclick = () => { files = []; exampleFiles().forEach(push); isExample = true; note(''); go('results'); refresh(true); };
 $('files').onchange = e => { const d = e.target.dataset, f = files.find(x => x.id === +(d.on ?? d.type)); if (!f) return; if ('on' in d) f.on = e.target.checked; else f.traced = e.target.value === 'traced'; refresh(); };
 $('files').onclick = e => { const id = e.target.dataset.rm; if (id !== undefined) { files = files.filter(f => f.id !== +id); if (!files.length) isExample = false; refresh(true); } };
 $('limit').oninput = () => { if (res) { drawSpots(); drawAnswer(); drawMap(); } };
 $('spots').onclick = e => { const b = e.target.closest('[data-spot]'); if (b) goSpot(+b.dataset.spot); };
+$('skips').onclick = e => { const b = e.target.closest('[data-skip]'); if (b) goSpot(+b.dataset.skip, ignored); };
 $('more').onclick = () => { allSpots = !allSpots; drawSpots(); drawMap(); };
-$('base').onchange = e => { if (map) e.target.checked ? tiles.addTo(map) : tiles.remove(); };
-$('showfiles').onchange = $('showband').onchange = () => res && drawMap();
+for (const b of document.querySelectorAll('[name=base]')) b.onchange = () => { setBase(); if (res) drawMap(); };
+night.addEventListener('change', () => res && drawMap());
+$('showfiles').onchange = $('stretch').onchange = () => res && drawMap();
 $('fit').onclick = () => map.fitBounds(L.latLngBounds(res.route.map(p => [p.lat, p.lon])), { padding: [24, 24] });
 let depth = 0; const isFile = e => [...(e.dataTransfer?.types || [])].includes('Files');
 addEventListener('dragenter', e => { if (isFile(e)) { depth++; $('drop').hidden = false; } });
@@ -233,18 +291,20 @@ addEventListener('drop', e => { if (!isFile(e)) return; e.preventDefault(); dept
 let lastW = 0; const sized = new ResizeObserver(() => { const w = $('charts').clientWidth; if (w !== lastW) { lastW = w; if (map) map.invalidateSize(); drawCharts(); } }); sized.observe($('charts'));
 
 /* ---------- views: introduction, results, about ---------- */
+const at = () => location.hash.slice(1);
+function go(v) { if (at() !== v) history.pushState(null, '', v ? '#' + v : location.pathname + location.search); view(); }
 function view() {
-  const v = location.hash === '#about' ? 'about' : files.length ? 'results' : 'intro', was = document.body.dataset.view;
-  document.body.dataset.view = v; $('back').hidden = !(v === 'about' && files.length); $('example').hidden = files.length > 0;
-  $('home').textContent = files.length ? 'Results' : 'Home';
-  $('toabout').toggleAttribute('aria-current', v === 'about'); $('home').toggleAttribute('aria-current', v !== 'about');
+  if (at() === 'results' && !files.length) history.replaceState(null, '', location.pathname + location.search);
+  const v = at() === 'about' ? 'about' : at() === 'results' ? 'results' : 'intro', was = document.body.dataset.view;
+  document.body.dataset.view = v; $('toresults').hidden = $('back').hidden = !files.length; if (v === 'results') $('back').hidden = true;
+  $('example').hidden = files.length > 0;
+  for (const [id, n] of [['home', 'intro'], ['toresults', 'results'], ['toabout', 'about']]) n === v ? $(id).setAttribute('aria-current', 'page') : $(id).removeAttribute('aria-current');
   if (was && was !== v) scrollTo(0, 0);
   // The map and charts cannot measure themselves while hidden.
-  if (v === 'results' && was !== v && res) { map.invalidateSize(); drawCharts(); }
+  if (v === 'results' && was !== v && res) drawAll(true);
 }
-addEventListener('hashchange', view);
-for (const id of ['home', 'back']) $(id).onclick = e => { e.preventDefault(); if (location.hash) history.pushState(null, '', location.pathname + location.search); view(); };
-addEventListener('popstate', view);
+addEventListener('hashchange', view); addEventListener('popstate', view);
+for (const a of document.querySelectorAll('a[data-go]')) a.onclick = e => { e.preventDefault(); go(a.dataset.go); };
 
 /* ---------- about: one point solved by least squares ---------- */
 function drawPoint() {
