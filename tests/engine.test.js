@@ -1,0 +1,72 @@
+const test = require('node:test'), assert = require('node:assert/strict');
+const { analyse, overlap, findSpots } = require('../engine.js');
+const { snapRoute } = require('../snap.js');
+const S = require('./simulate.js');
+
+function trial(options, seeds = [1, 2, 3, 4, 5, 6]) {
+  let est = 0, best = 0, inside = 0, points = 0, last;
+  for (const seed of seeds) {
+    const R = S.random(seed * 97), P = S.route(R, 4000), files = options.map(o => S.record(R, P, o)), r = analyse(files);
+    const e = S.errors(r.route, P); est += S.rms(e); best += Math.min(...files.map(f => S.rms(S.errors(f.pts, P))));
+    inside += e.filter((v, i) => v <= r.conf[i]).length; points += e.length; last = { r, P, files };
+  }
+  return { est: est / seeds.length, best: best / seeds.length, cover: inside / points, ...last };
+}
+
+for (const [name, o] of Object.entries({
+  'two equal files': [{ sig: 4 }, { sig: 4 }],
+  'three files of different quality': [{ sig: 3 }, { sig: 4 }, { sig: 6 }],
+  'one poor file among five': [{ sig: 3 }, { sig: 3 }, { sig: 4 }, { sig: 4 }, { sig: 12 }],
+  'a detour in one file': [{ sig: 3 }, { sig: 4, detour: [.3, .5, 200] }, { sig: 4 }],
+  'reversed, partial and sparse files': [{ sig: 3 }, { sig: 4, reverse: true }, { sig: 4, from: .3 }, { sig: 3, every: 25 }]
+})) test(`estimate beats the best single file: ${name}`, () => {
+  const t = trial(o);
+  assert.ok(t.est < t.best, `estimate ${t.est.toFixed(2)} m, best file ${t.best.toFixed(2)} m`);
+  assert.ok(t.cover > .9, `accuracy band holds the truth ${(t.cover * 100).toFixed(0)}% of the time`);
+});
+
+test('a poor file is given less say', () => {
+  const { r } = trial([{ sig: 3 }, { sig: 3 }, { sig: 12 }], [7]);
+  assert.ok(r.files[2].share < .15 && r.files[2].typical > r.files[0].typical);
+});
+
+test('overlap check separates an unrelated file', () => {
+  const R = S.random(5), P = S.route(R, 4000), Q = S.route(R, 4000).map(p => [p[0] + 9000, p[1]]);
+  const o = overlap([S.record(R, P, { sig: 4 }), S.record(R, Q, { sig: 4 }), S.record(R, P, { sig: 4, reverse: true })]);
+  assert.equal(o.group[0], o.group[2]); assert.notEqual(o.group[0], o.group[1]); assert.equal(o.main, o.group[0]);
+});
+
+test('a traced file is measured but does not move the route', () => {
+  const R = S.random(8), P = S.route(R, 3000), a = S.record(R, P, { sig: 3 }), b = S.record(R, P, { sig: 3 });
+  const far = { ...S.record(R, P, { sig: 3 }), traced: true }; far.pts = far.pts.map(p => ({ ...p, lat: p.lat + 20 / S.K }));
+  const two = analyse([a, b]), three = analyse([a, b, far]);
+  assert.equal(three.files[2].share, 0); assert.ok(three.files[2].typical > 5);
+  assert.ok(Math.abs(two.length - three.length) < 1);
+  assert.ok(findSpots(three, 15).some(s => s.kind === 'traced'));
+});
+
+test('elevation offsets are recovered', () => {
+  const { r } = trial([{ sig: 3, z: -10 }, { sig: 3, z: 0 }, { sig: 3, z: 10 }], [3]);
+  assert.ok(Math.abs(r.vert.files[2].bias - r.vert.files[0].bias - 20) < 2);
+});
+
+test('a detour is reported as one stretch where that file left the route', () => {
+  const { r } = trial([{ sig: 3 }, { sig: 3, detour: [.4, .6, 200] }, { sig: 3 }], [4]);
+  const s = findSpots(r, 15).filter(x => x.who[0].k === 1);
+  assert.equal(s[0].kind, 'left'); assert.ok(s[0].size > 100);
+});
+
+test('a loop recorded from another starting point lines up', () => {
+  const R = S.random(9), P = []; for (let a = 0; a < 2 * Math.PI; a += .005) P.push([400 * Math.cos(a) * (1 + .3 * Math.cos(3 * a)), 400 * Math.sin(a)]);
+  const r = analyse([S.record(R, P, { sig: 2 }), S.record(R, P.slice(500).concat(P.slice(0, 500)), { sig: 2 })]);
+  for (const f of r.files) assert.ok(f.cover > .97 && f.p95 < 8);
+});
+
+test('snapping stays on one of two parallel paths and leaves the rest alone', () => {
+  const at = (x, y) => ({ lat: S.LAT + y / S.K, lon: S.LON + x / S.KX }), route = [];
+  for (let x = 0; x <= 600; x += 3) route.push({ ...at(x, 3 * Math.sin(x / 40)), ele: 10 });
+  const ways = [{ geometry: [at(0, 1), at(400, 1)] }, { geometry: [at(0, 12), at(400, 12)] }, { geometry: [at(200, -100), at(200, 100)] }];
+  const s = snapRoute(route, route.map(() => 6), ways, 3), xy = s.route.map(S.toXY);
+  const on = xy.filter(p => p[0] > 10 && p[0] < 390); assert.ok(on.every(p => Math.abs(p[1] - 1) < .1));
+  assert.ok(xy.filter(p => p[0] > 420).some(p => Math.abs(p[1]) > 2)); assert.ok(s.share > .6 && s.share < .72);
+});
