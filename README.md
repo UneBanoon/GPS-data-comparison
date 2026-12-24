@@ -10,7 +10,8 @@ A web page that compares several GPX recordings of one route, estimates the true
 4. **Accuracy.** Sideways and elevation accuracy are reported separately, for the whole route and at each point.
 5. **Deviations.** On the map the route turns redder, and the files separate, as they move apart (from 12 m to 25 m). When zoomed out the gaps are drawn wider than life, and the key says by how much. The worst stretches are ranked and say which file is the odd one out.
 6. **Accuracy analysis.** The sideways and elevation graphs can be zoomed, and the statistics follow the part in view: RMS, 50% and 95% error, error by compass direction, steady offsets with their 95% range, how far error drifts, and how far apart each two files are. By default each file is compared with a route made without it, because a file looks too good against a route it helped to make.
-7. **Optional snap.** On request it suggests a version snapped to nearby OpenStreetMap paths. The estimate itself never uses map data.
+7. **Report.** "Print or save as PDF" opens a paper-sized report and the browser's print window. If the graphs are zoomed, the report covers that part of the route.
+8. **Optional snap.** On request it suggests a version snapped to nearby OpenStreetMap paths. The estimate itself never uses map data.
 
 Files traced on a map (assumed when a file has no timestamps) are compared but don't influence the estimate.
 

@@ -74,6 +74,7 @@ async function refresh(refit) {
 }
 
 /* ---------- panels ---------- */
+const report = () => document.body.dataset.view === 'report', showing = () => report() || document.body.dataset.view === 'results';
 const med = a => { const s = Float64Array.from(a).sort(); return s[s.length >> 1]; };
 function drawFiles() {
   const g = files.length - (check ? files.filter(f => f.fits).length : 0);
@@ -90,8 +91,9 @@ function drawFiles() {
 }
 
 function drawAll(refit) {
-  if (document.body.dataset.view !== 'results') { drawFiles(); return; }
+  if (!showing()) { drawFiles(); return; }
   drawFiles(); drawAnswer(); drawTable(); drawSpots(); drawMap(refit); drawCharts(); drawAccuracy();
+  if (report()) drawHead();
 }
 function drawAnswer() {
   const r = res, xy = med(r.conf), z = r.vert && med(r.vert.conf), gps = r.vote.filter(Boolean).length, lim = +$('limit').value;
@@ -109,6 +111,7 @@ function drawAnswer() {
   <div><dt>Elevation accuracy</dt><dd>${z && r.vert.count > 1 ? '±' + m(z) + ' m' : 'Unknown'}<small>${r.vert ? r.vert.count > 1 ? '±' + m(Math.max(...r.vert.conf)) + ' m at worst' : 'needs two files' : 'no elevation in these files'}</small></dd></div>
   <div><dt>Distance</dt><dd>${km(r.length)}<small>files say ${rng(r.files.filter((f, k) => f.cover > .9).map(f => f.len / 1000), 2)} km</small></dd></div>
   ${r.vert ? `<div><dt>Climb</dt><dd>${Math.round(r.vert.climb)} m<small>files say ${rng(r.files.filter(f => f.z && f.cover > .9).map(f => f.z.climb), 0)} m</small></dd></div>` : ''}</dl>
+  <div class="acts" style="margin-top:24px"><button data-report class="btn">Print or save as PDF</button></div>
   ${isExample ? '<p class="sub" style="margin:12px 0 0">This is a simulated example. Add your own files to replace it.</p>' : ''}${warn.map(w => `<p class="warn">${w}</p>`).join('')}`;
 }
 function rng(a, d) { if (!a.length) return '–'; const x = Math.min(...a).toFixed(d), y = Math.max(...a).toFixed(d); return x === y ? x : `${x} to ${y}`; }
@@ -138,7 +141,7 @@ function drawSpots() {
 
 /* ---------- map ---------- */
 let map = null, layer, dot, bases = {}, baseNow = null;
-const night = matchMedia('(prefers-color-scheme: dark)');
+const night = matchMedia('(prefers-color-scheme: dark)'), isDark = () => night.matches && !report();
 const NEAR_M = 12, FAR_M = LIMIT;       // files closer than this get no colour; this far apart or more is full red
 const heat = v => Math.max(0, Math.min(1, (v - NEAR_M) / (FAR_M - NEAR_M)));
 const RAMP = [[255, 176, 160], [246, 82, 70], [196, 0, 34]];
@@ -184,9 +187,9 @@ function gaps() {
 function drawMap(refit) {
   initMap(); map.invalidateSize(); const r = res, P = r.route, n = P.length, R = P.map(p => [p.lat, p.lon]);
   // Fitting can change the zoom, which redraws by itself, so fit first.
-  if (refit || !map._loaded) { map.fitBounds(L.latLngBounds(R), { padding: [30, 30], animate: false }); }
+  if (refit || !map._loaded) { const [a, b] = report() ? view0().map(nodeAt) : [0, n - 1]; map.fitBounds(L.latLngBounds(R.slice(a, b + 1)), { padding: [30, 30], animate: false }); }
   layer.clearLayers(); dot = null;
-  const { sm, gain, shift, top } = gaps(), dark = $('map').dataset.base === 'satellite' || night.matches, ink = dark ? '#fff' : '#141414', edge = dark ? 'rgba(0,0,0,.55)' : '#fff';
+  const { sm, gain, shift, top } = gaps(), dark = $('map').dataset.base === 'satellite' || isDark(), ink = dark ? '#fff' : '#141414', edge = dark ? 'rgba(0,0,0,.55)' : '#fff';
   const put = (k, i) => [P[i].lat + shift[k].dy[i] * gain[i] * r.proj.y, P[i].lon + shift[k].dx[i] * gain[i] * r.proj.x];
   const level = i => Math.round(heat(sm[i]) * 24), show = allSpots ? spots : spots.slice(0, 8);
 
@@ -208,7 +211,7 @@ function drawMap(refit) {
   for (const [a, b, l] of runsOf(n, level)) if (l) L.polyline(R.slice(a, b + 1), { color: red(l / 24), weight: 4, interactive: false, smoothFactor: .5 }).addTo(layer);
   if (snapped) L.polyline(snapped.route.map(p => [p.lat, p.lon]), { color: dark ? '#d9ff43' : '#a0148c', weight: 3, dashArray: '8 6', interactive: false }).addTo(layer);
   show.forEach((s, i) => { L.marker(R[s.at], { icon: L.divIcon({ className: 'pin', html: String(i + 1), iconSize: [27, 27], iconAnchor: [-4, 31] }), keyboard: false }).on('click', () => goSpot(i)).addTo(layer); });
-  $('key').innerHTML = `<span class="ramp">Within ${NEAR_M} m<i></i>${FAR_M} m apart</span>${ignored.some(g => g.kind === 'route') ? '<span><i class="dots"></i>Ignored, different route</span>' : ''}${snapped ? `<span><i style="background:${dark ? '#8aa31f' : '#a0148c'}"></i>Snap suggestion</span>` : ''}<span>${top > 1.05 ? `Gaps drawn up to ${top < 3 ? top.toFixed(1) : Math.round(top)}× wider than life so you can see them. Zoom in for true scale.` : 'Gaps drawn at true scale.'}</span>`;
+  $('key').innerHTML = `<span class="ramp">Within ${NEAR_M} m<i></i>${FAR_M} m apart</span>${ignored.some(g => g.kind === 'route') ? '<span><i class="dots"></i>Ignored, different route</span>' : ''}${snapped ? `<span><i style="background:${dark ? '#8aa31f' : '#a0148c'}"></i>Snap suggestion</span>` : ''}<span>${top > 1.05 ? `Gaps drawn up to ${top < 3 ? top.toFixed(1) : Math.round(top)}× wider than life so you can see them.${report() ? '' : ' Zoom in for true scale.'}` : 'Gaps drawn at true scale.'}</span>`;
 }
 function mark(i) {
   if (!map || !res) return; const p = i === null ? null : res.route[i];
@@ -315,7 +318,7 @@ const point = ([e, n]) => { const d = Math.hypot(e, n); return `${m(d)} m ${['no
 const offRange = f => f.avg ? 1.96 * Math.sqrt((f.avg[0] ** 2 * f.e.sd ** 2 / Math.max(1, f.e.count) + f.avg[1] ** 2 * f.n.sd ** 2 / Math.max(1, f.n.count)) / (f.avg[0] ** 2 + f.avg[1] ** 2 || 1)) : NaN;
 
 function drawAccuracy() {
-  if (!res || document.body.dataset.view !== 'results') return; const [d0, d1] = view0();
+  if (!res || !showing()) return; const [d0, d1] = view0();
   acc = Stats.accuracy(res, fair(), nodeAt(d0), nodeAt(d1));
   $('basisnote').textContent = fair() ? (used.length === 2 ? 'With two files, each one is compared directly with the other.' : 'Each file is compared with a route worked out from the other files only, so it cannot be flattered by its own share of the result. These figures include some of the other files’ error, so they are slightly pessimistic.') : 'Each file is compared with the final route, which it helped to make. These figures are slightly flattering, most of all with few files.';
   $('where').textContent = win ? `For ${km(d0)} to ${km(d1)}, the part shown in the graphs above` : 'For the whole route';
@@ -358,12 +361,12 @@ function drawStats() {
 function drawTarget() {
   const el = $('target'), W = Math.min(560, el.clientWidth); if (W < 80) return; const fs = shown().filter(f => f.side), c = W / 2, pad = 24;
   const rings = nice(0, Math.max(3, ...fs.map(f => f.side.p95 * 1.25)), 3).slice(1), step = rings[0] || 1, most = Math.max(3, ...fs.map(f => f.side.p95 * 1.25)), reach = Math.max(0, ...fs.filter(f => f.cov).map(f => Math.max(...Stats.ellipse(f, .95).map(p => Math.hypot(...p))))), top = Math.ceil(Math.max(most, Math.min(most * 1.8, reach)) / step - 1e-9) * step, q = (c - pad) / top, X = e => c + e * q, Y = n => c - n * q, dots = [];
-  let svg = ''; for (let v = step; v <= top + 1e-9; v += step) svg += `<circle cx="${c}" cy="${c}" r="${v * q}" fill="none" stroke="#fff" opacity=".2"/><text x="${c + 5}" y="${Y(v) + 14}">${+v.toFixed(3)} m</text>`;
-  svg += `<path d="M${pad} ${c}H${W - pad}M${c} ${pad}V${W - pad}" stroke="#fff" opacity=".3"/>` + [['N', c, 15], ['S', c, W - 6], ['W', 10, c + 5], ['E', W - 10, c + 5]].map(([t, x, y]) => `<text x="${x}" y="${y}" text-anchor="middle" style="fill:#fff;font-weight:650">${t}</text>`).join('');
+  let svg = ''; for (let v = step; v <= top + 1e-9; v += step) svg += `<circle cx="${c}" cy="${c}" r="${v * q}" fill="none" stroke="currentColor" opacity=".2"/><text x="${c + 5}" y="${Y(v) + 14}">${+v.toFixed(3)} m</text>`;
+  svg += `<path d="M${pad} ${c}H${W - pad}M${c} ${pad}V${W - pad}" stroke="currentColor" opacity=".3"/>` + [['N', c, 15], ['S', c, W - 6], ['W', 10, c + 5], ['E', W - 10, c + 5]].map(([t, x, y]) => `<text x="${x}" y="${y}" text-anchor="middle" style="fill:currentColor;font-weight:650">${t}</text>`).join('');
   const a0 = nodeAt(view0()[0]); let beyond = 0, all = 0;
   svg += fs.map(f => { let d = ''; const s = f.s, n = s.d.length, by = Math.max(1, Math.floor(n / Math.min(500, 1600 / fs.length))); for (let i = 0; i < n; i += by) { const v = s.d[i]; if (v !== v) continue; all++; if (Math.abs(v) > top) { beyond++; continue; } const x = X(v * s.nx[i]), y = Y(v * s.ny[i]); dots.push([x, y, f.k, a0 + i, v * s.nx[i], v * s.ny[i]]); d += `M${x.toFixed(1)} ${y.toFixed(1)}h0`; } return `<path d="${d}" stroke="var(--f${used[f.k].color})" stroke-width="4" stroke-linecap="round" opacity=".5"/>`; }).join('');
-  svg += `<clipPath id="tclip"><circle cx="${c}" cy="${c}" r="${c - pad}"/></clipPath>` + fs.filter(f => f.cov).map(f => { const k = `var(--f${used[f.k].color})`, x = X(f.avg[0]), y = Y(f.avg[1]), P = `M${x - 7} ${y}h14M${x} ${y - 7}v14`; return `<path clip-path="url(#tclip)" d="M${Stats.ellipse(f, .95).map(p => X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('L')}Z" fill="none" stroke="${k}" stroke-width="2"/><path d="${P}" stroke="#0c2a25" stroke-width="7" stroke-linecap="round"/><path d="${P}" stroke="${k}" stroke-width="3.5" stroke-linecap="round"/>`; }).join('');
-  el.innerHTML = `<svg height="${W}" viewBox="0 0 ${W} ${W}" role="img" aria-label="Error of each file by compass direction"><g>${svg}</g><circle class="at" r="7" fill="none" stroke="#fff" stroke-width="2.5" visibility="hidden"/></svg><div class="tip" hidden></div>`;
+  svg += `<clipPath id="tclip"><circle cx="${c}" cy="${c}" r="${c - pad}"/></clipPath>` + fs.filter(f => f.cov).map(f => { const k = `var(--f${used[f.k].color})`, x = X(f.avg[0]), y = Y(f.avg[1]), P = `M${x - 7} ${y}h14M${x} ${y - 7}v14`; return `<path clip-path="url(#tclip)" d="M${Stats.ellipse(f, .95).map(p => X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('L')}Z" fill="none" stroke="${k}" stroke-width="2"/><path d="${P}" stroke="var(--halo)" stroke-width="7" stroke-linecap="round"/><path d="${P}" stroke="${k}" stroke-width="3.5" stroke-linecap="round"/>`; }).join('');
+  el.innerHTML = `<svg height="${W}" viewBox="0 0 ${W} ${W}" role="img" aria-label="Error of each file by compass direction"><g>${svg}</g><circle class="at" r="7" fill="none" stroke="currentColor" stroke-width="2.5" visibility="hidden"/></svg><div class="tip" hidden></div>`;
   $('targetnote').textContent = !fs.length ? 'No files are switched on.' : (fs.some(f => !f.cov) ? 'This part runs mostly one way, so only error across the path is shown and no outline is drawn. ' : '') + (beyond ? `${pct(beyond / all) === '0%' ? 'Under 1%' : pct(beyond / all)} of places are further out than the plot shows.` : '');
   const box = el.querySelector('.tip'), at = el.querySelector('.at'), left = () => el.firstChild.getBoundingClientRect();
   el.onpointermove = el.onpointerdown = e => { const r = left(), x = e.clientX - r.left, y = e.clientY - r.top; let b = null, bd = 400; for (const p of dots) { const d = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (d < bd) { bd = d; b = p; } } if (!b) return el.onpointerleave(); at.setAttribute('cx', b[0]); at.setAttribute('cy', b[1]); at.setAttribute('visibility', 'visible'); box.innerHTML = row(used[b[2]], point([b[4], b[5]])) + `at ${km(res.s[b[3]])}`; box.hidden = false; const ox = r.left - el.getBoundingClientRect().left + b[0]; box.style.left = Math.max(0, Math.min(el.clientWidth - box.offsetWidth, ox - box.offsetWidth / 2)) + 'px'; box.style.top = (b[1] > 90 ? b[1] - box.offsetHeight - 14 : b[1] + 16) + 'px'; mark(b[3]); };
@@ -375,13 +378,13 @@ function drawGauge() {
   const q = fs.map(f => { const v = Float64Array.from(f.s.z).filter(x => x === x).sort(), at = p => v[Math.min(v.length - 1, Math.floor(p * v.length))]; return { f, lo: at(.025), a: at(.25), b: at(.75), hi: at(.975) }; });
   let lo = Math.min(-2, ...q.map(x => x.lo)), hi = Math.max(2, ...q.map(x => x.hi)); const g = (hi - lo) * .06; lo -= g; hi += g;
   const H = Math.max(340, Math.min(600, $('target').clientHeight || 420)), l = 42, Y = v => 10 + (H - 44) * (hi - v) / (hi - lo), w = (W - l) / q.length;
-  el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Elevation error of each file">` + nice(lo, hi, 6).map(v => `<line x1="${l}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="#fff" opacity="${v ? .15 : .6}"/><text x="${l - 8}" y="${Y(v) + 4}" text-anchor="end">${label(v)}</text>`).join('') +
-    q.map((x, i) => { const c = l + w * (i + .5), k = `var(--f${used[x.f.k].color})`, y = Y(x.f.up.avg), P = `M${c - Math.min(14, w * .4)} ${y}h${Math.min(28, w * .8)}`; return `<path d="M${c} ${Y(x.lo)}V${Y(x.hi)}" stroke="${k}" stroke-width="2"/><path d="M${c} ${Y(x.a)}V${Y(x.b)}" stroke="${k}" stroke-width="${Math.min(18, w * .5)}" opacity=".6"/><path d="${P}" stroke="#0c2a25" stroke-width="7" stroke-linecap="round"/><path d="${P}" stroke="${k}" stroke-width="3.5" stroke-linecap="round"/><text x="${c}" y="${H - 8}" text-anchor="middle">${sign(x.f.up.avg)}</text>`; }).join('') + '</svg><div class="tip" hidden></div>';
+  el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Elevation error of each file">` + nice(lo, hi, 6).map(v => `<line x1="${l}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity="${v ? .15 : .6}"/><text x="${l - 8}" y="${Y(v) + 4}" text-anchor="end">${label(v)}</text>`).join('') +
+    q.map((x, i) => { const c = l + w * (i + .5), k = `var(--f${used[x.f.k].color})`, y = Y(x.f.up.avg), P = `M${c - Math.min(14, w * .4)} ${y}h${Math.min(28, w * .8)}`; return `<path d="M${c} ${Y(x.lo)}V${Y(x.hi)}" stroke="${k}" stroke-width="2"/><path d="M${c} ${Y(x.a)}V${Y(x.b)}" stroke="${k}" stroke-width="${Math.min(18, w * .5)}" opacity=".6"/><path d="${P}" stroke="var(--halo)" stroke-width="7" stroke-linecap="round"/><path d="${P}" stroke="${k}" stroke-width="3.5" stroke-linecap="round"/><text x="${c}" y="${H - 8}" text-anchor="middle">${sign(x.f.up.avg)}</text>`; }).join('') + '</svg><div class="tip" hidden></div>';
   const box = el.querySelector('.tip'); el.onpointermove = el.onpointerdown = e => { const x = e.clientX - el.getBoundingClientRect().left, i = Math.floor((x - l) / w); if (!q[i]) return el.onpointerleave(); const t = q[i]; box.innerHTML = row(used[t.f.k], `average ${sign(t.f.up.avg)} m`) + `Middle half ${sign(t.a)} to ${sign(t.b)} m<br>95% ${sign(t.lo)} to ${sign(t.hi)} m`; box.hidden = false; box.style.left = Math.max(0, Math.min(W - box.offsetWidth, l + w * (i + .5) - box.offsetWidth / 2)) + 'px'; }; el.onpointerleave = () => { box.hidden = true; };
 }
 
 function drawCdf() {
-  const el = $('cdf'), W = el.clientWidth, H = 260; if (W < 80) return; const key = document.querySelector('[name=dist]:checked').value, fs = shown().filter(f => f[key]); if (!fs.length) { el.innerHTML = '<p class="sub">Nothing to compare here.</p>'; return; }
+  $('distkind').textContent = document.querySelector('[name=dist]:checked').value === 'up' ? ', elevation' : ', sideways'; const el = $('cdf'), W = el.clientWidth, H = 260; if (W < 80) return; const key = document.querySelector('[name=dist]:checked').value, fs = shown().filter(f => f[key]); if (!fs.length) { el.innerHTML = '<p class="sub">Nothing to compare here.</p>'; return; }
   const top = Math.max(2, ...fs.map(f => f[key].p95)) * 1.35, l = 44, rt = 14, t = 8, b = 26, X = v => l + (W - l - rt) * v / top, Y = p => t + (H - t - b) * (1 - p), share = (a, v) => { let lo = 0, hi = a.length; while (lo < hi) { const c = (lo + hi) >> 1; if (a[c] <= v) lo = c + 1; else hi = c; } return lo / a.length; };
   el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of places within each distance">` + [0, .25, .5, .75, .95].map(p => `<line x1="${l}" x2="${W - rt}" y1="${Y(p)}" y2="${Y(p)}" stroke="var(--line)" ${p === .5 || p === .95 ? 'stroke-width="2"' : ''}/><text x="${l - 6}" y="${Y(p) + 4}" text-anchor="end">${p * 100}%</text>`).join('') + nice(0, top, W < 500 ? 4 : 8).map((v, i) => `<text x="${X(v)}" y="${H - 6}" text-anchor="${i ? 'middle' : 'start'}">${v}${i ? '' : ' m'}</text>`).join('') +
     fs.map(f => { let d = ''; for (let q = 0; q <= 150; q++) { const v = top * q / 150; d += (q ? 'L' : 'M') + X(v).toFixed(1) + ' ' + Y(share(f[key].abs, v)).toFixed(1); } return `<path d="${d}" fill="none" stroke="var(--f${used[f.k].color})" stroke-width="2" ${used[f.k].traced ? 'stroke-dasharray="5 4"' : ''}/>`; }).join('') + `<line class="x" y1="${t}" y2="${H - b}" stroke="var(--ink)" visibility="hidden"/></svg><div class="tip" hidden></div>`;
@@ -438,18 +441,45 @@ addEventListener('dragover', e => { if (isFile(e)) e.preventDefault(); });
 addEventListener('drop', e => { if (!isFile(e)) return; e.preventDefault(); depth = 0; $('drop').hidden = true; addFiles([...e.dataTransfer.files]); });
 let lastW = 0; const sized = new ResizeObserver(() => { const w = $('charts').clientWidth; if (w !== lastW) { lastW = w; if (map) map.invalidateSize(); drawCharts(); drawAccuracy(); } }); sized.observe($('charts'));
 
+/* ---------- report for printing ---------- */
+// The report is a view of its own rather than a print style alone: phones can print after the page has
+// moved on, and the map needs time to load at paper size.
+const plainMeta = document.querySelector('meta[name=viewport]').content, pageTitle = document.title;
+let svgLayer = null, fromPage = false;
+function drawHead() {
+  const day = new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  $('reporthead').innerHTML = `<h1>Route accuracy report</h1><p>${day}${isExample ? ', simulated example' : ''}${win ? `. The map, graphs and analysis cover ${km(win[0])} to ${km(win[1])}, and the rest covers the whole route.` : ''}</p><ul>` + files.map((f, i) => { const on = used.includes(f), d = f.pts.find(p => Number.isFinite(p.t)); return `<li><i style="background:var(--f${f.color})"></i><span><b>${esc(f.name)}</b><small>${[km(check.len[i]), d ? new Date(d.t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '', f.traced ? 'traced on a map' : '', on ? `${pct(check.best[i])} overlap` : 'left out'].filter(Boolean).join(' · ')}</small></span></li>`; }).join('') + '</ul>';
+}
+function setReport(on) {
+  // Phones lay the page out at paper width, then zoom out to fit it.
+  document.querySelector('meta[name=viewport]').content = on ? 'width=740' : plainMeta;
+  document.title = on ? `Route accuracy report ${new Date().toLocaleDateString('en-CA')}` : pageTitle; // becomes the PDF's file name
+  for (const id of ['meaning', 'skipbox']) $(id).open = on;
+  initMap(); map.options.renderer = on ? svgLayer || (svgLayer = L.svg({ padding: .1 })) : undefined; // lines stay sharp on paper
+  $('reportnote').textContent = '';
+}
+async function openReport() {
+  if (!res) return; clearTimeout(later); go('report'); fromPage = true; $('reportnote').textContent = 'Loading the map.';
+  const t = Date.now(); while (report() && Date.now() - t < 8000 && (Date.now() - t < 700 || (baseNow && baseNow.isLoading()))) await new Promise(ok => setTimeout(ok, 100));
+  if (!report()) return; $('reportnote').textContent = 'To get a PDF, choose “Save as PDF” as the printer.'; print();
+}
+document.addEventListener('click', e => { if (e.target.closest('[data-report]')) openReport(); });
+$('print').onclick = () => print();
+$('closereport').onclick = () => { if (fromPage) history.back(); else { history.replaceState(null, '', '#results'); view(); } };
+
 /* ---------- views: introduction, results, about ---------- */
 const at = () => location.hash.slice(1);
 function go(v) { if (at() !== v) history.pushState(null, '', v ? '#' + v : location.pathname + location.search); view(); }
 function view() {
-  if (at() === 'results' && !files.length) history.replaceState(null, '', location.pathname + location.search);
-  const v = at() === 'about' ? 'about' : at() === 'results' ? 'results' : 'intro', was = document.body.dataset.view;
-  document.body.dataset.view = v; $('toresults').hidden = $('back').hidden = !files.length; if (v === 'results') $('back').hidden = true;
+  if (['results', 'report'].includes(at()) && !files.length) history.replaceState(null, '', location.pathname + location.search);
+  const v = at() === 'about' ? 'about' : at() === 'results' ? 'results' : at() === 'report' ? 'report' : 'intro', was = document.body.dataset.view;
+  document.body.dataset.view = v; $('toresults').hidden = $('back').hidden = !files.length; if (v === 'results' || v === 'report') $('back').hidden = true;
   $('example').hidden = files.length > 0;
   for (const [id, n] of [['home', 'intro'], ['toresults', 'results'], ['toabout', 'about']]) n === v ? $(id).setAttribute('aria-current', 'page') : $(id).removeAttribute('aria-current');
+  if (was !== v && (v === 'report' || was === 'report')) { if (layer) layer.clearLayers(); setReport(v === 'report'); }
   if (was && was !== v) scrollTo(0, 0);
   // The map and charts cannot measure themselves while hidden.
-  if (v === 'results' && was !== v && res) drawAll(true);
+  if (showing() && was !== v && res) drawAll(true);
 }
 addEventListener('hashchange', view); addEventListener('popstate', view);
 for (const a of document.querySelectorAll('a[data-go]')) a.onclick = e => { e.preventDefault(); go(a.dataset.go); };
