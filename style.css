@@ -24,8 +24,8 @@ header .main{background:var(--lime);color:var(--pine)}header .main:hover{backgro
 .link{border:0;background:none;padding:0;min-height:44px;color:var(--dim);font-size:14px;font-weight:500;cursor:pointer}.link:hover{color:var(--ink);text-decoration:underline}
 #note{margin:0;max-width:none;padding:14px max(20px,3vw);background:var(--lime);color:var(--pine);white-space:pre-line}
 
-main{display:grid;grid-template-columns:minmax(0,1fr) 360px;grid-template-areas:"answer answer" "left side" "compare compare" "export help";gap:56px 48px;padding:44px max(20px,3vw) 80px;max-width:1400px;margin:auto}
-#answer{grid-area:answer}#left{grid-area:left}#mapwrap{grid-area:map;margin-bottom:48px}#side{grid-area:side}#charts{grid-area:charts}#compare{grid-area:compare}#export{grid-area:export;align-self:start}#help{grid-area:help}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;grid-template-areas:"answer answer" "left side" "compare compare" "export export";gap:56px 48px;padding:44px max(20px,3vw) 80px;max-width:1400px;margin:auto}
+#answer{grid-area:answer}#left{grid-area:left}#mapwrap{grid-area:map;margin-bottom:48px}#side{grid-area:side}#charts{grid-area:charts}#compare{grid-area:compare}#export{grid-area:export;align-self:start}
 #answer .lead{font-size:clamp(22px,2.3vw,30px);line-height:1.28;font-weight:500;letter-spacing:-.015em;max-width:38em;margin-bottom:28px;text-wrap:pretty}
 #answer dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:24px 32px;margin:0}
 #answer dt{color:var(--dim);font-size:14px}#answer dd{margin:0;font-size:clamp(30px,3.4vw,44px);font-weight:600;letter-spacing:-.03em;line-height:1.15}
@@ -66,9 +66,29 @@ select{font-size:14px;min-height:40px;border-radius:10px;border:0;background:var
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}th{font-size:13px;font-weight:500;color:var(--dim);text-align:right;vertical-align:bottom;padding:8px 10px;line-height:1.3}td{text-align:right;padding:14px 10px;border-top:1px solid var(--line);white-space:nowrap}
 th:first-child,td:first-child{text-align:left;padding-left:0;white-space:normal;min-width:130px;max-width:300px;overflow-wrap:anywhere}td i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:10px}tr.est td{font-weight:650}
 #compare .sub{margin-top:14px}#export .acts{margin-top:14px}#export p{margin-top:14px}
-#help details{border-top:1px solid var(--line)}#help summary{font-weight:550;cursor:pointer;padding:13px 0}#help details p{color:var(--dim);font-size:15px}
+
+nav{position:absolute;z-index:2;top:0;left:0;right:0;max-width:1400px;margin:auto;padding:14px max(20px,3vw);display:flex;justify-content:flex-end;gap:8px}
+nav a{color:#fff;text-decoration:none;font-weight:550;font-size:15px;min-height:44px;display:inline-flex;align-items:center;padding:0 16px;border-radius:99px;background:rgba(12,42,37,.55)}nav a:hover,nav a[aria-current]{background:rgba(12,42,37,.9)}
+a.btn{text-decoration:none}
+body:not([data-view=intro]) header{min-height:300px}body:not([data-view=intro]) h1{margin-bottom:20px;font-size:clamp(34px,4.4vw,54px)}body:not([data-view=intro]) .title p{display:none}
+body:not([data-view=intro]) #intro,body:not([data-view=results]) main,body:not([data-view=about]) #aboutpage{display:none}
+.page{max-width:1120px;margin:auto;padding:56px max(20px,3vw) 88px}.page a:not(.btn){color:inherit;font-weight:600;text-underline-offset:4px}
+.page .lead{font-size:clamp(21px,2.2vw,28px);line-height:1.35;letter-spacing:-.012em;font-weight:450;max-width:36em;margin-bottom:48px;text-wrap:pretty}
+.page h2{font-size:clamp(24px,2.4vw,30px);letter-spacing:-.02em;margin:64px 0 14px}.page h2.big{margin-top:0;font-size:clamp(32px,4vw,48px);letter-spacing:-.03em}.page h3{font-size:21px;line-height:1.25;letter-spacing:-.01em;font-weight:650;margin:0 0 8px}
+.three{list-style:none;counter-reset:n;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:36px 40px}
+.three li{counter-increment:n;border-top:2px solid var(--ink);padding-top:18px}.three li::before{content:counter(n);display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--lime);color:var(--pine);font-weight:700;margin-bottom:16px}
+.three b{display:block;font-size:21px;font-weight:650;letter-spacing:-.01em;margin-bottom:4px}.three span,.apps dd,.defs dd,.step p,.two p,.limits{color:var(--dim)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:0 56px}.two a{color:var(--ink)!important}
+.apps,.defs{margin:0 0 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:24px 40px}dt{font-weight:650}.apps dd,.defs dd{margin:2px 0 0}#answer dt{font-weight:400}
+.step{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:20px 48px;align-items:center;margin-bottom:40px}.step svg{width:100%;background:var(--soft);border-radius:20px;display:block}.step p{margin:0}
+.step path{fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}.a{stroke:var(--f0)}.b{stroke:var(--f1)}.x{stroke:var(--dim);opacity:.55;stroke-dasharray:2 7}.step .e{stroke:var(--ink);stroke-width:6}.step .tie{stroke:var(--dim);stroke-width:1.5;opacity:.7}.da{fill:var(--f0)}.db{fill:var(--f1)}
+.try{background:var(--soft);border-radius:24px;padding:clamp(20px,3.4vw,40px);margin:0 0 48px}#lsq{display:block;width:100%;margin:10px 0}#lsq text{font:14px Figtree,system-ui;fill:var(--dim)}
+.sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px 32px;font-size:14px}.sliders i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px}.sliders input{display:block;width:100%;height:36px;margin:0;accent-color:var(--ink)}
+#lsqout{margin:14px 0 12px}#lsqout b{font-size:20px}
+#bars{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:24px 48px;margin-top:20px}#bars b{font-weight:600}#bars span{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--dim);white-space:nowrap;margin-top:6px;padding-right:130px}#bars i{flex:none;height:14px;border-radius:4px;background:var(--dim);opacity:.45}#bars i.est{background:var(--ink);opacity:1}
+.limits{padding-left:20px;max-width:68ch;margin:0}.limits li{margin-bottom:12px}.limits b{color:var(--ink)}
 #drop{position:fixed;inset:0;z-index:2000;background:rgba(217,255,67,.95);color:var(--pine);font-size:clamp(28px,5vw,52px);font-weight:700;letter-spacing:-.03em;display:grid;place-items:center;text-align:center}
-body.empty :is(#left,#mapwrap,#charts,#compare,#export,#diff){display:none}body.empty main{grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));grid-template-areas:none}body.empty :is(#answer,#side,#help){grid-area:auto}body.empty #answer{grid-column:1/-1}
-@media(max-width:940px){main{grid-template-columns:minmax(0,1fr);grid-template-areas:"answer" "map" "side" "charts" "compare" "export" "help";gap:48px;padding-top:32px}#left{display:contents}#mapwrap{margin:0}#map{height:52vh}}
-@media(max-width:600px){header{min-height:480px}.art{height:78%}header::after{inset:40% 0 0;background:linear-gradient(transparent,var(--pine) 62%)}.title{padding-bottom:28px}#answer dl{grid-template-columns:1fr 1fr;gap:22px 20px}#fit{margin-left:0}th,td{padding-inline:8px}td:first-child,th:first-child{position:sticky;left:0;background:var(--bg);max-width:140px;font-size:14px}}
+body.empty :is(#left,#mapwrap,#charts,#compare,#export,#diff){display:none}body.empty main{grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));grid-template-areas:none}body.empty :is(#answer,#side){grid-area:auto}body.empty #answer{grid-column:1/-1}
+@media(max-width:940px){main{grid-template-columns:minmax(0,1fr);grid-template-areas:"answer" "map" "side" "charts" "compare" "export";gap:48px;padding-top:32px}#left{display:contents}#mapwrap{margin:0}#map{height:52vh}}
+@media(max-width:600px){header{min-height:480px}.art{height:78%}header::after{inset:40% 0 0;background:linear-gradient(transparent,var(--pine) 62%)}.title{padding-bottom:28px}#answer dl{grid-template-columns:1fr 1fr;gap:22px 20px}#fit{margin-left:0}.step{grid-template-columns:minmax(0,1fr);gap:16px}#lsq text{font-size:22px}th,td{padding-inline:8px}td:first-child,th:first-child{position:sticky;left:0;background:var(--bg);max-width:140px;font-size:14px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

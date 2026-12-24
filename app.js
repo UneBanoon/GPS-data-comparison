@@ -40,7 +40,7 @@ async function addFiles(list) {
       push(t);
     } catch (e) { bad.push(`${f.name} ${e.message}.`); }
   }
-  note(bad.join('\n')); refresh(true);
+  note(bad.join('\n')); if (files.length && location.hash) history.pushState(null, '', location.pathname + location.search); refresh(true);
 }
 function push(t) { const taken = new Set(files.map(f => f.color)); let c = 0; while (c < 8 && taken.has(c)) c++; files.push({ ...t, id: nextId++, color: c, on: null }); }
 function note(s) { $('note').textContent = s; $('note').hidden = !s; }
@@ -54,9 +54,10 @@ function job(data, onmsg) {
 const slim = f => ({ name: f.name, traced: f.traced, pts: f.pts });
 
 async function refresh(refit) {
+  view();
   const mine = ++run; snapped = null; res = null; $('snapacts').hidden = true; $('snapnote').textContent = snapText;
   document.body.classList.toggle('empty', files.length < 2); $('clear').hidden = !files.length;
-  if (!files.length) { check = null; drawFiles(); clearMap(); $('answer').innerHTML = '<p class="lead">Add two or more GPX files of the same route to see where they agree, where they don’t, and the most likely true line.</p>'; $('spots').innerHTML = ''; return; }
+  if (!files.length) { check = null; drawFiles(); clearMap(); $('spots').innerHTML = ''; return; }
   $('answer').innerHTML = '<p class="lead" id="busy">Checking that the files overlap</p>';
   try {
     check = await job({ check: true, tracks: files.map(slim) }); if (mine !== run) return;
@@ -215,7 +216,7 @@ $('unsnap').onclick = () => { snapped = null; $('snapacts').hidden = true; $('sn
 /* ---------- events ---------- */
 $('pick').onchange = e => { const l = [...e.target.files]; e.target.value = ''; if (l.length) addFiles(l); };
 $('clear').onclick = () => { files = []; used = []; isExample = false; note(''); refresh(); };
-$('example').onclick = () => { files = []; exampleFiles().forEach(push); isExample = true; note(''); refresh(true); };
+$('example').onclick = () => { if (location.hash) history.pushState(null, '', location.pathname + location.search); files = []; exampleFiles().forEach(push); isExample = true; note(''); refresh(true); };
 $('files').onchange = e => { const d = e.target.dataset, f = files.find(x => x.id === +(d.on ?? d.type)); if (!f) return; if ('on' in d) f.on = e.target.checked; else f.traced = e.target.value === 'traced'; refresh(); };
 $('files').onclick = e => { const id = e.target.dataset.rm; if (id !== undefined) { files = files.filter(f => f.id !== +id); if (!files.length) isExample = false; refresh(true); } };
 $('limit').oninput = () => { if (res) { drawSpots(); drawAnswer(); drawMap(); } };
@@ -230,4 +231,34 @@ addEventListener('dragleave', e => { if (isFile(e) && --depth <= 0) { depth = 0;
 addEventListener('dragover', e => { if (isFile(e)) e.preventDefault(); });
 addEventListener('drop', e => { if (!isFile(e)) return; e.preventDefault(); depth = 0; $('drop').hidden = true; addFiles([...e.dataTransfer.files]); });
 let lastW = 0; const sized = new ResizeObserver(() => { const w = $('charts').clientWidth; if (w !== lastW) { lastW = w; if (map) map.invalidateSize(); drawCharts(); } }); sized.observe($('charts'));
-$('example').click();
+
+/* ---------- views: introduction, results, about ---------- */
+function view() {
+  const v = location.hash === '#about' ? 'about' : files.length ? 'results' : 'intro', was = document.body.dataset.view;
+  document.body.dataset.view = v; $('back').hidden = !(v === 'about' && files.length); $('example').hidden = files.length > 0;
+  $('home').textContent = files.length ? 'Results' : 'Home';
+  $('toabout').toggleAttribute('aria-current', v === 'about'); $('home').toggleAttribute('aria-current', v !== 'about');
+  if (was && was !== v) scrollTo(0, 0);
+  // The map and charts cannot measure themselves while hidden.
+  if (v === 'results' && was !== v && res) { map.invalidateSize(); drawCharts(); }
+}
+addEventListener('hashchange', view);
+for (const id of ['home', 'back']) $(id).onclick = e => { e.preventDefault(); if (location.hash) history.pushState(null, '', location.pathname + location.search); view(); };
+addEventListener('popstate', view);
+
+/* ---------- about: one point solved by least squares ---------- */
+function drawPoint() {
+  const P = [['Watch A', +$('la').value, 3, 'var(--f0)'], ['Watch B', +$('lb').value, 3, 'var(--f1)'], ['Phone', +$('lp').value, 6, 'var(--f2)']], X = v => 320 + v * 16;
+  const w = P.map(p => p[2] ** -2), est = P.reduce((a, p, i) => a + p[1] * w[i], 0) / w.reduce((a, b) => a + b), avg = P.reduce((a, p) => a + p[1], 0) / 3;
+  const side = v => Math.abs(v) < .05 ? 'on the centre line' : `${Math.abs(v).toFixed(1)} m ${v > 0 ? 'right' : 'left'}`;
+  $('lsq').innerHTML = [-15, -10, -5, 0, 5, 10, 15].map(v => `<line x1="${X(v)}" x2="${X(v)}" y1="14" y2="172" stroke="var(--line)"/><text x="${X(v)}" y="196" text-anchor="middle">${v ? Math.abs(v) + ' m' : '0'}</text>`).join('') +
+    `<line x1="${X(avg)}" x2="${X(avg)}" y1="14" y2="172" stroke="var(--dim)" stroke-width="2" stroke-dasharray="5 5"/><line x1="${X(est)}" x2="${X(est)}" y1="14" y2="172" stroke="var(--ink)" stroke-width="5" stroke-linecap="round"/>` +
+    P.map((p, i) => `<line x1="${X(p[1] - p[2])}" x2="${X(p[1] + p[2])}" y1="${42 + i * 50}" y2="${42 + i * 50}" stroke="${p[3]}" stroke-width="4" stroke-linecap="round" opacity=".45"/><circle cx="${X(p[1])}" cy="${42 + i * 50}" r="9" fill="${p[3]}" stroke="var(--soft)" stroke-width="2"/>`).join('');
+  $('lsqout').innerHTML = `<b>Least squares: ${side(est)}</b> (solid line)<br>Plain average: ${side(avg)} (dashed line)`;
+}
+for (const id of ['la', 'lb', 'lp']) $(id).oninput = drawPoint;
+drawPoint();
+// Average error in metres over 12 simulated routes each: [set, estimate, best single file].
+$('bars').innerHTML = [['Two similar files', 2.8, 3.9], ['Three files of mixed quality', 2.4, 3.0], ['Five files, one poor', 1.8, 2.9], ['Three files, one with a bad stretch', 2.1, 3.0]].map(([n, a, b]) => `<div><b>${n}</b><span><i class="est" style="width:${a / 4 * 100}%"></i>${a.toFixed(1)} m estimate</span><span><i style="width:${b / 4 * 100}%"></i>${b.toFixed(1)} m best file</span></div>`).join('');
+
+refresh();

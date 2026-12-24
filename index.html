@@ -14,6 +14,7 @@
 <body>
 <header>
   <img class="art" src="hero.svg" alt="" width="1600" height="560">
+  <nav><a href="#" id="home">Home</a><a href="#about" id="toabout">About</a></nav>
   <div class="title">
     <h1>True route finder</h1>
     <p>Compare GPS recordings of the same route and find where it really goes.</p>
@@ -21,10 +22,34 @@
       <label class="btn main" for="pick">Add GPX files</label>
       <input id="pick" type="file" multiple accept=".gpx,.tcx,application/gpx+xml,text/xml,application/xml,application/octet-stream">
       <button id="example" class="btn">See an example</button>
+      <a href="#" id="back" class="btn">Back to your results</a>
     </div>
   </div>
 </header>
 <p id="note" role="status" hidden></p>
+
+<section id="intro" class="page">
+  <p class="lead">Record the same walk, run or ride twice and you get two different lines. This tool compares your recordings, works out the most likely true route, and shows where each file strays from it.</p>
+  <ol class="three">
+    <li><b>Add your files</b><span>Two or more GPX or TCX recordings of the same route. They can come from different devices, different days, or a line traced on a map.</span></li>
+    <li><b>Check the overlap</b><span>The tool first makes sure the files cover the same ground, and leaves out any that don’t.</span></li>
+    <li><b>See the route</b><span>Get the estimated line on a map, with its sideways and elevation accuracy and the places your files disagree most.</span></li>
+  </ol>
+  <div class="two">
+    <div><h2>For the best result</h2>
+      <p>Use three or more recordings, ideally from different days. With only two, the estimate is simply the line between them, because nothing shows which one is right.</p>
+      <p><a href="#about">How the estimate works</a></p></div>
+    <div><h2>Your files stay with you</h2>
+      <p>Everything is calculated in your browser, and your recordings are never uploaded. The map background comes from OpenStreetMap, which can see the area you are viewing.</p></div>
+  </div>
+  <h2>Getting files out of other apps</h2>
+  <dl class="apps">
+    <div><dt>Strava</dt><dd>On the website, open your activity, then the “…” menu, then Export GPX.</dd></div>
+    <div><dt>Garmin Connect</dt><dd>On the website, open the activity, then the gear menu, then Export to GPX.</dd></div>
+    <div><dt>Komoot</dt><dd>On the website, open your tour, then download the GPX file.</dd></div>
+  </dl>
+  <p class="sub">FIT files are not supported yet. Export them as GPX or TCX instead.</p>
+</section>
 
 <main>
   <section id="answer" aria-live="polite"></section>
@@ -84,21 +109,56 @@
     </div>
   </section>
 
-  <section id="help">
-    <h2>About the results</h2>
-    <p>Your files are read in this browser and are not uploaded. The map background loads tiles from OpenStreetMap, which can see the area you are viewing. Turn it off above to avoid that.</p>
-    <details><summary>How the route is estimated</summary>
-      <p>Files are lined up in order along the route, so crossings and out-and-back sections stay separate. A weighted least squares fit then finds the line closest to all of them, with a small smoothing term. With three or more recordings, files that agree with the rest count for more, and a file’s bad stretches count for less. The fit is repeated until the line settles.</p>
-      <p>With only two recordings the line runs midway between them, because nothing in the data says which one is right.</p></details>
-    <details><summary>What the accuracy figures can and cannot tell you</summary>
-      <p>They come from how well the files agree. An error shared by every file, such as a cliff reflecting signals the same way for two watches on one trip, cannot be seen. Recordings from different days are better evidence than two devices on one day.</p>
-      <p>Elevation has two parts: a constant offset for each file, and the shape of the climb. The shape is usually much better than the absolute height.</p></details>
-    <details><summary>Files traced on a map</summary>
-      <p>A traced file is not a GPS measurement, so it is compared with the route but does not influence it. Files with no timestamps are assumed to be traced. You can change that for each file.</p></details>
-    <details><summary>Getting GPX files out of other apps</summary>
-      <p>Strava: open your activity on the website, then the “…” menu, then Export GPX. Garmin Connect: open the activity on the website, then the gear menu, then Export to GPX. Komoot: open your tour on the website, then download the GPX file. TCX files also work. FIT files do not yet.</p></details>
-  </section>
 </main>
+
+<article id="aboutpage" class="page">
+  <h2 class="big">How it finds the route</h2>
+  <p class="lead">Every GPS recording is a little wrong, and each is wrong in its own way. Put several together and much of that error cancels out. The method for combining them is called least squares.</p>
+
+  <div class="step"><svg viewBox="0 0 320 150" aria-hidden="true"><path class="a" d="M10 62C60 20 100 100 150 66S240 30 310 58"/><path class="b" d="M10 70C62 34 98 92 152 74S236 42 310 50"/><path class="x" d="M10 132C80 108 150 146 310 112"/></svg>
+    <div><h3>1. Check the files overlap</h3><p>Two files count as the same route when at least half of the shorter one lies within 40 m of the other. Files that don’t match are left out, though you can switch them back on.</p></div></div>
+  <div class="step"><svg viewBox="0 0 320 150" aria-hidden="true"><path class="tie" d="M28 57V93M81 41V74M134 57V80M187 77V99M240 65V106M293 48V84"/><path class="a" d="M10 62L70 38L150 62L205 84L310 42"/><path class="b" d="M10 98L48 84L110 68L160 92L250 108L310 76"/><g class="da"><circle cx="28" cy="55" r="4"/><circle cx="81" cy="41" r="4"/><circle cx="134" cy="57" r="4"/><circle cx="187" cy="77" r="4"/><circle cx="240" cy="70" r="4"/><circle cx="293" cy="49" r="4"/></g><g class="db"><circle cx="28" cy="91" r="4"/><circle cx="81" cy="75.5" r="4"/><circle cx="134" cy="79" r="4"/><circle cx="187" cy="97" r="4"/><circle cx="240" cy="106" r="4"/><circle cx="293" cy="85" r="4"/></g></svg>
+    <div><h3>2. Match points along the route</h3><p>No two devices record points in the same places. So each file is treated as a continuous line, and the files are lined up in order from start to finish. About every 3 m, or further apart on very long routes, the tool finds the nearest spot on each file. Those spots are repeated measurements of one place.</p></div></div>
+
+  <div class="try">
+    <h3>3. Solve each point with least squares</h3>
+    <p>Least squares picks the position with the smallest total of squared distances to all the measurements. In practice that is a weighted average, where a file with a smaller typical error counts for more. Move the sliders to see one point being solved.</p>
+    <svg id="lsq" viewBox="0 0 640 210" role="img" aria-label="Three measurements of one point, with the plain average and the least squares estimate"></svg>
+    <div class="sliders">
+      <label for="la"><i style="background:var(--f0)"></i>Watch A, usually within 3 m<input type="range" id="la" min="-12" max="12" step="0.5" value="2"></label>
+      <label for="lb"><i style="background:var(--f1)"></i>Watch B, usually within 3 m<input type="range" id="lb" min="-12" max="12" step="0.5" value="-1"></label>
+      <label for="lp"><i style="background:var(--f2)"></i>Phone, usually within 6 m<input type="range" id="lp" min="-12" max="12" step="0.5" value="6"></label>
+    </div>
+    <p id="lsqout" aria-live="polite"></p>
+    <p class="sub">The tool works out each file’s typical error from how much the files disagree with each other. With three or more recordings, a file that is far off at one spot also counts for less at that spot.</p>
+  </div>
+
+  <div class="step"><svg viewBox="0 0 320 150" aria-hidden="true"><path class="x" d="M10 80L34 62L52 78L76 44L98 62L120 40L146 74L166 66L188 98L212 84L236 104L262 74L284 82L310 52"/><path class="e" d="M10 76C50 60 80 48 112 52S170 78 204 92S270 82 310 56"/></svg>
+    <div><h3>4. Smooth the line, then repeat</h3><p>All the points are solved together, with a small penalty for sharp zigzags between neighbours. The new line then replaces the old one and the matching starts again, five times in all. Very tight corners can end up slightly rounded.</p></div></div>
+  <div class="step"><svg viewBox="0 0 320 150" aria-hidden="true"><path class="a" d="M10 92C60 88 90 26 150 30S240 84 310 72"/><path class="b" d="M10 128C60 126 92 62 150 64S238 122 310 108"/><path class="e" d="M10 110C60 107 91 44 150 47S239 103 310 90"/></svg>
+    <div><h3>5. Do the same for elevation</h3><p>A device can read too high or too low for a whole trip, yet still get the shape of a climb right. So the tool first works out one constant height offset per file, then combines the shapes. The shape is usually more reliable than the absolute height.</p></div></div>
+
+  <h2>What the results show</h2>
+  <dl class="defs">
+    <div><dt>Sideways accuracy</dt><dd>How far the estimated line is likely to be from the true one, left or right. It is worked out at every point, and the headline is the middle value.</dd></div>
+    <div><dt>Elevation accuracy</dt><dd>The likely height error, including doubt about each file’s offset. It is usually larger than the sideways figure.</dd></div>
+    <div><dt>Biggest differences</dt><dd>The stretches where your files disagree most, which file is the odd one out, and how good the estimate is there.</dd></div>
+    <div><dt>Map colours</dt><dd>Black means the estimate is good to 5 m, brown 5 to 10 m, and red worse than 10 m. Pink marks where the files disagree.</dd></div>
+    <div><dt>Say in the route</dt><dd>How much each file influenced the result. Traced files show “none”, because a line drawn on a map is not a GPS measurement.</dd></div>
+    <div><dt>Height offset</dt><dd>How far above or below the combined height a file reads overall.</dd></div>
+  </dl>
+
+  <h2>How well it works</h2>
+  <p>The method was tested on simulated recordings, where the true route is known. These bars show the average error of the estimate next to the best single file in each set. Real recordings may do better or worse.</p>
+  <div id="bars"></div>
+
+  <h2>What it cannot tell you</h2>
+  <ul class="limits">
+    <li><b>Errors that every file shares.</b> If a cliff bends the signal the same way for two watches on one trip, both will agree on the wrong line. Recordings from different days are better evidence.</li>
+    <li><b>Which of two files is right.</b> With two recordings, the estimate is the line between them.</li>
+    <li><b>Where you were at a given moment.</b> Only sideways error is corrected, not being ahead or behind along the path.</li>
+  </ul>
+</article>
 <div id="drop" hidden>Drop GPX files to add them</div>
 <script src="vendor/leaflet.js"></script>
 <script src="engine.js"></script>
