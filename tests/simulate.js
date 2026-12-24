@@ -12,6 +12,8 @@ function route({ r, g }, length) {
   for (let d = 0; d < length; d += 2) { c = c * .97 + g() * .006; a += c * .5; if (r() < .004) a += (r() < .5 ? -1 : 1) * Math.PI / 2; x += 2 * Math.cos(a); y += 2 * Math.sin(a); P.push([x, y]); }
   return P;
 }
+// A path with only wide bends, so lines drawn to one side of it keep their distance.
+function gentle(length) { const P = []; let x = 0, y = 0; for (let d = 0; d <= length; d += 2) { const a = .7 * Math.sin(d / 500); x += 2 * Math.cos(a); y += 2 * Math.sin(a); P.push([x, y]); } return P; }
 const height = i => 200 + 60 * Math.sin(i / 300) + 15 * Math.sin(i / 70);
 // o: sig (m), every (sampling), from (start share), reverse, detour [from, to, metres], bad [from, to, factor], z (height offset)
 function record({ g }, P, o) {
@@ -29,4 +31,4 @@ function record({ g }, P, o) {
 const toXY = p => [(p.lon - LON) * KX, (p.lat - LAT) * K];
 const errors = (pts, P) => pts.map(p => foot(toXY(p), P, 0, P.length).d);
 const rms = a => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length);
-module.exports = { random, route, record, errors, rms, height, toXY, LAT, LON, K, KX, lengths };
+module.exports = { random, route, gentle, record, errors, rms, height, toXY, LAT, LON, K, KX, lengths };
