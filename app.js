@@ -131,28 +131,76 @@ function drawSpots() {
 }
 
 /* ---------- map ---------- */
-let map = null, tiles, layer, dot;
+let map = null, layer, dot, bases = {}, baseNow = null;
+const night = matchMedia('(prefers-color-scheme: dark)');
+const NEAR_M = 10, FAR_M = 40;        // files closer than this get no colour; this far apart or more is full red
+const heat = v => Math.max(0, Math.min(1, (v - NEAR_M) / (FAR_M - NEAR_M)));
+const RAMP = [[255, 176, 160], [246, 82, 70], [196, 0, 34]];
+const red = (t, a = 1) => { const q = t * 2, i = Math.min(1, Math.floor(q)), w = q - i; return `rgba(${RAMP[i].map((c, k) => Math.round(c + w * (RAMP[i + 1][k] - c))).join(',')},${a})`; };
 function initMap() {
   if (map) return; map = L.map('map', { preferCanvas: true, zoomSnap: .25 }); map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
-  tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, opacity: .6, referrerPolicy: 'strict-origin-when-cross-origin', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' });
+  bases = {
+    plain: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }),
+    satellite: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 21, maxNativeZoom: 18, attribution: 'Powered by <a href="https://www.esri.com">Esri</a> | Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community' })
+  };
   layer = L.layerGroup().addTo(map); L.control.scale({ imperial: true }).addTo(map);
-  if ($('base').checked) tiles.addTo(map);
+  map.on('zoomend', () => res && drawMap()); setBase();
+}
+function setBase() {
+  const v = document.querySelector('[name=base]:checked').value; $('map').dataset.base = v; if (!map) return;
+  if (baseNow) baseNow.remove(); baseNow = bases[v] || null; if (baseNow) baseNow.addTo(map).bringToBack();
 }
 function clearMap() { if (layer) layer.clearLayers(); }
-const confCol = v => v < 5 ? '#141414' : v < 10 ? '#8a5a00' : '#c42f2f';
 function runsOf(n, f) { const o = []; let a = 0; for (let i = 1; i <= n; i++) if (i === n || f(i) !== f(a)) { o.push([a, Math.min(n - 1, i), f(a)]); a = i; } return o; }
+
+// Moving average that skips missing values and keeps them missing.
+function mean(v, w, out = new Float64Array(v.length)) {
+  const n = v.length; let s = 0, c = 0, a = 0, b = -1;
+  for (let i = 0; i < n; i++) { while (b < Math.min(n - 1, i + w)) if (!isNaN(v[++b])) { s += v[b]; c++; } while (a < i - w) { if (!isNaN(v[a])) { s -= v[a]; c--; } a++; } out[i] = isNaN(v[i]) ? NaN : s / c; }
+  return out;
+}
+
+// How much wider than life to draw the gaps, so a 20 m difference can be seen on a 5 km route.
+// Stretches where the files agree are left alone, and the effect fades to nothing as you zoom in.
+function gaps() {
+  const r = res, n = r.apart.length, sm = new Float64Array(n), mpp = 40075016 * Math.cos(r.proj.lat * Math.PI / 180) / 256 / 2 ** map.getZoom(), target = 44 * mpp, w = Math.max(1, Math.round(Math.max(15, 5 * mpp) / r.h));
+  mean(r.apart, w, sm);
+  const top = $('stretch').checked ? Math.max(1, Math.min(12, target / FAR_M)) : 1;
+  const gain = sm.map(v => { const t = Math.max(0, Math.min(1, (v - NEAR_M * .7) / (NEAR_M * .8))); return 1 + (Math.max(1, Math.min(top, target / Math.max(v, 1))) - 1) * t * t * (3 - 2 * t); });
+  // Wider-than-life gaps would turn every wobble into a spike, so the drawn offsets are smoothed to match the zoom.
+  const w2 = top > 1.05 ? Math.max(1, Math.round(5 * mpp / r.h)) : 0;
+  const shift = r.shift.map(s => w2 ? { dx: mean(s.dx, w2), dy: mean(s.dy, w2) } : s);
+  let most = 1; for (const g of gain) if (g > most) most = g;
+  return { sm, gain, shift, top: most };
+}
+
 function drawMap(refit) {
-  initMap(); map.invalidateSize(); layer.clearLayers(); dot = null; const R = res.route.map(p => [p.lat, p.lon]);
-  if (refit || !map._loaded) map.fitBounds(L.latLngBounds(R), { padding: [24, 24], animate: false });
-  const show = allSpots ? spots : spots.slice(0, 8);
-  for (const s of show) if (s.kind !== 'missing') L.polyline(R.slice(Math.max(0, s.a - 2), s.b + 3), { color: '#ff5a4f', weight: 24, opacity: .35, interactive: false }).addTo(layer);
-  if ($('showfiles').checked) used.forEach(f => { let seg = []; const lines = [seg]; for (const p of f.pts) { if (p.gap) lines.push(seg = []); seg.push([p.lat, p.lon]); } L.polyline(lines, { color: MAPCOL[f.color], weight: 2, opacity: .9, dashArray: f.traced ? '6 5' : null, smoothFactor: .5 }).bindTooltip(esc(f.name), { sticky: true }).addTo(layer); });
-  L.polyline(R, { color: '#fff', weight: 7, opacity: .95, interactive: false }).addTo(layer);
-  if ($('showband').checked) for (const [a, b, c] of runsOf(R.length, i => confCol(res.conf[i]))) L.polyline(R.slice(a, b + 1), { color: c, weight: 4, interactive: false }).addTo(layer);
-  else L.polyline(R, { color: '#141414', weight: 4, interactive: false }).addTo(layer);
-  if (snapped) L.polyline(snapped.route.map(p => [p.lat, p.lon]), { color: '#a0148c', weight: 3, dashArray: '8 6', interactive: false }).addTo(layer);
+  initMap(); map.invalidateSize(); const r = res, P = r.route, n = P.length, R = P.map(p => [p.lat, p.lon]);
+  // Fitting can change the zoom, which redraws by itself, so fit first.
+  if (refit || !map._loaded) { map.fitBounds(L.latLngBounds(R), { padding: [30, 30], animate: false }); }
+  layer.clearLayers(); dot = null;
+  const { sm, gain, shift, top } = gaps(), dark = $('map').dataset.base === 'satellite' || night.matches, ink = dark ? '#fff' : '#141414', edge = dark ? 'rgba(0,0,0,.55)' : '#fff';
+  const put = (k, i) => [P[i].lat + shift[k].dy[i] * gain[i] * r.proj.y, P[i].lon + shift[k].dx[i] * gain[i] * r.proj.x];
+  const level = i => Math.round(heat(sm[i]) * 24), show = allSpots ? spots : spots.slice(0, 8);
+
+  // The spread: the area between the outermost files, redder as they move apart.
+  const normal = i => { const a = r.X[Math.max(0, i - 2)], b = r.X[Math.min(n - 1, i + 2)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[1] - a[1]) / l, -(b[0] - a[0]) / l]; };
+  const outer = i => { const [x, y] = normal(i); let lo = null, hi = null, a = 0, b = 0; shift.forEach((s, k) => { const v = s.dx[i] * x + s.dy[i] * y; if (!Number.isFinite(v)) return; if (lo === null || v < a) { a = v; lo = k; } if (hi === null || v > b) { b = v; hi = k; } }); return lo === null ? [R[i], R[i]] : [put(lo, i), put(hi, i)]; };
+  for (const [a, b, l] of runsOf(n, level)) if (l) {
+    const left = [], right = []; for (let i = a; i <= b; i++) { const [p, q] = outer(i); left.push(p); right.push(q); }
+    L.polygon(left.concat(right.reverse()), { stroke: false, fillColor: red(l / 24), fillOpacity: .3 + .3 * l / 24, interactive: false, smoothFactor: 0 }).addTo(layer);
+  }
+  if ($('showfiles').checked) used.forEach((f, k) => {
+    const lines = []; let seg = null;
+    for (let i = 0; i < n; i++) if (Number.isFinite(shift[k].dx[i])) { if (!seg) lines.push(seg = []); seg.push(put(k, i)); } else seg = null;
+    L.polyline(lines, { color: MAPCOL[f.color], weight: 2.2, opacity: 1, dashArray: f.traced ? '6 5' : null, smoothFactor: .5 }).bindTooltip(esc(f.name), { sticky: true }).addTo(layer);
+  });
+  L.polyline(R, { color: edge, weight: 6.5, interactive: false }).addTo(layer);
+  L.polyline(R, { color: ink, weight: 3.5, interactive: false }).addTo(layer);
+  for (const [a, b, l] of runsOf(n, level)) if (l) L.polyline(R.slice(a, b + 1), { color: red(l / 24), weight: 4, interactive: false, smoothFactor: .5 }).addTo(layer);
+  if (snapped) L.polyline(snapped.route.map(p => [p.lat, p.lon]), { color: dark ? '#d9ff43' : '#a0148c', weight: 3, dashArray: '8 6', interactive: false }).addTo(layer);
   show.forEach((s, i) => { if (s.kind !== 'missing') L.marker(R[s.at], { icon: L.divIcon({ className: 'pin', html: String(i + 1), iconSize: [27, 27], iconAnchor: [-4, 31] }), keyboard: false }).on('click', () => goSpot(i)).addTo(layer); });
-  $('key').innerHTML = ($('showband').checked ? [['#141414', 'Good to 5 m'], ['#8a5a00', '5 to 10 m'], ['#c42f2f', 'worse than 10 m']] : [['#141414', 'Estimated route']]).concat([['rgba(255,90,79,.45)', 'Files disagree']], snapped ? [['#a0148c', 'Snap suggestion']] : []).map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('');
+  $('key').innerHTML = `<span class="ramp">Within ${NEAR_M} m<i></i>${FAR_M} m apart or more</span>${snapped ? `<span><i style="background:${dark ? '#8aa31f' : '#a0148c'}"></i>Snap suggestion</span>` : ''}<span>${top > 1.05 ? `Gaps drawn up to ${top < 3 ? top.toFixed(1) : Math.round(top)}× wider than life so you can see them. Zoom in for true scale.` : 'Gaps drawn at true scale.'}</span>`;
 }
 function mark(i) {
   if (!map || !res) return; const p = i === null ? null : res.route[i];
@@ -222,8 +270,9 @@ $('files').onclick = e => { const id = e.target.dataset.rm; if (id !== undefined
 $('limit').oninput = () => { if (res) { drawSpots(); drawAnswer(); drawMap(); } };
 $('spots').onclick = e => { const b = e.target.closest('[data-spot]'); if (b) goSpot(+b.dataset.spot); };
 $('more').onclick = () => { allSpots = !allSpots; drawSpots(); drawMap(); };
-$('base').onchange = e => { if (map) e.target.checked ? tiles.addTo(map) : tiles.remove(); };
-$('showfiles').onchange = $('showband').onchange = () => res && drawMap();
+for (const b of document.querySelectorAll('[name=base]')) b.onchange = () => { setBase(); if (res) drawMap(); };
+night.addEventListener('change', () => res && drawMap());
+$('showfiles').onchange = $('stretch').onchange = () => res && drawMap();
 $('fit').onclick = () => map.fitBounds(L.latLngBounds(res.route.map(p => [p.lat, p.lon])), { padding: [24, 24] });
 let depth = 0; const isFile = e => [...(e.dataTransfer?.types || [])].includes('Files');
 addEventListener('dragenter', e => { if (isFile(e)) { depth++; $('drop').hidden = false; } });

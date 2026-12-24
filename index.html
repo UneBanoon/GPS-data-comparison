@@ -40,7 +40,7 @@
       <p>Use three or more recordings, ideally from different days. With only two, the estimate is simply the line between them, because nothing shows which one is right.</p>
       <p><a href="#about">How the estimate works</a></p></div>
     <div><h2>Your files stay with you</h2>
-      <p>Everything is calculated in your browser, and your recordings are never uploaded. The map background comes from OpenStreetMap, which can see the area you are viewing.</p></div>
+      <p>Everything is calculated in your browser, and your recordings are never uploaded. The map background comes from OpenStreetMap, or Esri for satellite, and they can see the area you are viewing.</p></div>
   </div>
   <h2>Getting files out of other apps</h2>
   <dl class="apps">
@@ -58,9 +58,13 @@
   <section id="mapwrap">
     <div id="map"></div>
     <div class="mapbar">
-      <label class="chip"><input type="checkbox" id="base" checked>Map</label>
+      <fieldset class="seg"><legend>Background</legend>
+        <label><input type="radio" name="base" value="plain" checked>Map</label>
+        <label><input type="radio" name="base" value="satellite">Satellite</label>
+        <label><input type="radio" name="base" value="none">None</label>
+      </fieldset>
       <label class="chip"><input type="checkbox" id="showfiles" checked>Files</label>
-      <label class="chip"><input type="checkbox" id="showband" checked>Confidence</label>
+      <label class="chip"><input type="checkbox" id="stretch" checked>Widen gaps</label>
       <button id="fit" class="chip">Whole route</button>
     </div>
     <div id="key"></div>
@@ -143,7 +147,7 @@
     <div><dt>Sideways accuracy</dt><dd>How far the estimated line is likely to be from the true one, left or right. It is worked out at every point, and the headline is the middle value.</dd></div>
     <div><dt>Elevation accuracy</dt><dd>The likely height error, including doubt about each file’s offset. It is usually larger than the sideways figure.</dd></div>
     <div><dt>Biggest differences</dt><dd>The stretches where your files disagree most, which file is the odd one out, and how good the estimate is there.</dd></div>
-    <div><dt>Map colours</dt><dd>Black means the estimate is good to 5 m, brown 5 to 10 m, and red worse than 10 m. Pink marks where the files disagree.</dd></div>
+    <div><dt>Map colours</dt><dd>The route has no colour where the files are within 10 m of each other. It turns redder as they move apart, up to 40 m or more, and the lines separate. Gaps are drawn wider than life when zoomed out.</dd></div>
     <div><dt>Say in the route</dt><dd>How much each file influenced the result. Traced files show “none”, because a line drawn on a map is not a GPS measurement.</dd></div>
     <div><dt>Height offset</dt><dd>How far above or below the combined height a file reads overall.</dd></div>
   </dl>

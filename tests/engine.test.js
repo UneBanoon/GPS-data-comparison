@@ -70,3 +70,11 @@ test('snapping stays on one of two parallel paths and leaves the rest alone', ()
   const on = xy.filter(p => p[0] > 10 && p[0] < 390); assert.ok(on.every(p => Math.abs(p[1] - 1) < .1));
   assert.ok(xy.filter(p => p[0] > 420).some(p => Math.abs(p[1]) > 2)); assert.ok(s.share > .6 && s.share < .72);
 });
+
+test('drawn offsets follow a detour without a break, and are missing where a file is absent', () => {
+  const { r } = trial([{ sig: 3 }, { sig: 3, detour: [.4, .6, 200] }, { sig: 3, from: .5 }], [4]);
+  const n = r.X.length, d = r.shift[1], size = Array.from(d.dx, (x, i) => Math.hypot(x, d.dy[i]));
+  assert.ok(size.every(Number.isFinite)); assert.ok(Math.max(...size) > 150 && Math.max(...r.apart) > 150);
+  for (let i = 1; i < n; i++) assert.ok(Math.hypot(d.dx[i] - d.dx[i - 1], d.dy[i] - d.dy[i - 1]) < 25);
+  assert.ok(Number.isNaN(r.shift[2].dx[Math.floor(n * .2)]) && Number.isFinite(r.shift[2].dx[Math.floor(n * .8)]));
+});

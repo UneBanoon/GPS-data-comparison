@@ -201,10 +201,10 @@ function analyse(tracks, progress = () => {}) {
   let X = T[ref], M, W, sigma = new Float64Array(K).fill(4);
   const search = Math.ceil(15 / h);
   const match = () => T.map(P => {
-    const al = alignFine(X, P), n = X.length, m = { x: new Float64Array(n), y: new Float64Array(n), d: new Float64Array(n), ok: new Uint8Array(n), z: new Float64Array(n) };
+    const al = alignFine(X, P), n = X.length, m = { x: new Float64Array(n), y: new Float64Array(n), d: new Float64Array(n), ok: new Uint8Array(n), z: new Float64Array(n), at: new Float64Array(n) };
     for (let i = 0; i < n; i++) {
       const q = foot(X[i], P, al.jl[i] - search, al.jh[i] + search);
-      m.x[i] = q.x; m.y[i] = q.y; m.d[i] = q.d;
+      m.x[i] = q.x; m.y[i] = q.y; m.d[i] = q.d; m.at[i] = q.at;
       const j = Math.min(P.length - 2, Math.floor(q.at)); m.z[i] = P[j][2] + (q.at - j) * (P[j + 1][2] - P[j][2]);
       // Past either end of a shorter file the nearest point is just its end: not a measurement.
       m.ok[i] = q.d < CAP && !((q.at <= 0 || q.at >= P.length - 1) && q.d > 2 * h ) && !P[Math.min(P.length - 1, Math.floor(q.at) + 1)][3] ? 1 : 0;
@@ -258,6 +258,26 @@ function analyse(tracks, progress = () => {}) {
       if (vote[k] && M[k].ok[i]) count[i]++;
     }
   }
+  // Where each file runs relative to the route, for drawing. Off the shared route (a detour) the two are
+  // paired by distance travelled, so the drawn line stays continuous. Not a number: the file is absent.
+  const shift = M.map((m, k) => {
+    const P = T[k], dx = new Float64Array(n).fill(NaN), dy = new Float64Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) {
+      if (m.ok[i]) { dx[i] = m.x[i] - X[i][0]; dy[i] = m.y[i] - X[i][1]; continue; }
+      let b = i; while (b < n && !m.ok[b]) b++;
+      if (i > 0 && b < n) {
+        const f0 = m.at[i - 1], f1 = m.at[b]; let gap = f1 < f0;
+        for (let j = Math.ceil(f0); j <= f1 + 1 && j < P.length; j++) if (P[j][3]) gap = true;
+        if (!gap) for (let j = i; j < b; j++) { const f = f0 + (f1 - f0) * (j - i + 1) / (b - i + 1), q = Math.min(P.length - 2, Math.floor(f)), w = f - q; dx[j] = P[q][0] + w * (P[q + 1][0] - P[q][0]) - X[j][0]; dy[j] = P[q][1] + w * (P[q + 1][1] - P[q][1]) - X[j][1]; }
+      }
+      i = b - 1;
+    }
+    return { dx, dy };
+  });
+  // Widest distance between any two files at each point.
+  const apart = new Float64Array(n);
+  for (let i = 0; i < n; i++) for (let a = 0; a < K; a++) for (let b = a + 1; b < K; b++) { const v = Math.hypot(shift[a].dx[i] - shift[b].dx[i], shift[a].dy[i] - shift[b].dy[i]); if (v > apart[i]) apart[i] = v; }
+
   const pooledVar = median(Array.from(sigma).filter((_, k) => vote[k])) ** 2, chi = new Float64Array(n), all = new Uint8Array(n).fill(1);
   for (let i = 0; i < n; i++) {
     let q = 0, lo = 0, hi = 0;
@@ -286,7 +306,7 @@ function analyse(tracks, progress = () => {}) {
   });
   return {
     h, s, X, raw, off, ok: M.map(m => m.ok), spread, conf, count, files, sigma: Array.from(sigma),
-    vote, vert, route: X.map((p, i) => ({ ...proj.inv(p), ele: vert ? vert.z[i] : NaN })), length: s[n - 1]
+    vote, vert, shift, apart, proj: { lat: proj.inv([0, 0]).lat, lon: proj.inv([0, 0]).lon, y: 1 / R / RAD, x: 1 / R / RAD / Math.cos(proj.inv([0, 0]).lat * RAD) }, route: X.map((p, i) => ({ ...proj.inv(p), ele: vert ? vert.z[i] : NaN })), length: s[n - 1]
   };
 }
 
