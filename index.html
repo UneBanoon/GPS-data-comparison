@@ -5,18 +5,23 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>True route finder</title>
 <meta name="description" content="Compare GPX recordings of one route, estimate the true line, and see where the files disagree.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ffc533'/%3E%3Cpath d='M6 25C10 8 19 26 26 7' fill='none' stroke='%23141414' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#0c2a25">
+<link rel="preload" href="vendor/figtree.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c2a25'/%3E%3Cpath d='M6 25C10 8 19 26 26 7' fill='none' stroke='%23d9ff43' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <h1>True route finder</h1>
-  <div class="acts">
-    <label class="btn main" for="pick">Add GPX files</label>
-    <input id="pick" type="file" multiple accept=".gpx,.tcx,application/gpx+xml,text/xml,application/xml,application/octet-stream">
-    <button id="clear" class="btn">Clear all</button>
-    <button id="example" class="btn">Load example</button>
+  <img class="art" src="hero.svg" alt="" width="1600" height="560">
+  <div class="title">
+    <h1>True route finder</h1>
+    <p>Compare GPS recordings of the same route and find where it really goes.</p>
+    <div class="acts">
+      <label class="btn main" for="pick">Add GPX files</label>
+      <input id="pick" type="file" multiple accept=".gpx,.tcx,application/gpx+xml,text/xml,application/xml,application/octet-stream">
+      <button id="example" class="btn">See an example</button>
+    </div>
   </div>
 </header>
 <p id="note" role="status" hidden></p>
@@ -28,33 +33,35 @@
   <section id="mapwrap">
     <div id="map"></div>
     <div class="mapbar">
-      <label><input type="checkbox" id="base" checked> Map background</label>
-      <label><input type="checkbox" id="showfiles" checked> Files</label>
-      <label><input type="checkbox" id="showband" checked> Confidence colours</label>
-      <button id="fit" class="btn small">Whole route</button>
+      <label class="chip"><input type="checkbox" id="base" checked>Map</label>
+      <label class="chip"><input type="checkbox" id="showfiles" checked>Files</label>
+      <label class="chip"><input type="checkbox" id="showband" checked>Confidence</label>
+      <button id="fit" class="chip">Whole route</button>
     </div>
     <div id="key"></div>
   </section>
 
   <section id="charts">
-    <h2>Sideways difference along the route</h2>
+    <h2>Sideways difference</h2>
     <p class="sub">Metres left or right of the estimated route, facing the direction of travel. The grey band is the likely error of the estimate itself.</p>
     <div class="chart" id="c1"></div>
-    <h2>Elevation along the route</h2>
+    <h2>Elevation</h2>
     <p class="sub" id="elesub">Each file's elevation, the estimate in bold, and its likely error in grey.</p>
     <div class="chart" id="c2"></div>
   </section>
 
   </div>
   <section id="side">
-    <h2>Overlap check</h2>
+    <div class="head"><h2>Files</h2><button id="clear" class="link">Clear all</button></div>
     <p id="overlapsum"></p>
     <div id="files"></div>
-    <h2>Where the files disagree most</h2>
-    <label class="slide" for="limit">Highlight differences over <output id="limitv">15</output> m
+    <div id="diff">
+    <h2>Biggest differences</h2>
+    <label class="slide" for="limit">Show differences over <output id="limitv">15</output> m
       <input type="range" id="limit" min="3" max="50" value="15"></label>
     <ol id="spots"></ol>
-    <button id="more" class="btn small" hidden>Show all</button>
+    <button id="more" class="link" hidden>Show all</button>
+    </div>
   </section>
 
   <section id="compare">
@@ -64,21 +71,21 @@
   </section>
 
   <section id="export">
-    <h2>Take it away</h2>
+    <h2>Download</h2>
     <div class="acts">
-      <button id="dlgpx" class="btn main">Download estimated route (GPX)</button>
-      <button id="dlcsv" class="btn">Download differences (CSV)</button>
-      <button id="snap" class="btn">Suggest a snap to mapped paths</button>
+      <button id="dlgpx" class="btn main">Estimated route (GPX)</button>
+      <button id="dlcsv" class="btn">Differences (CSV)</button>
+      <button id="snap" class="btn">Suggest a snap to paths</button>
     </div>
     <p class="sub" id="snapnote">Snapping is optional and never changes the estimate. It sends the area your route covers to OpenStreetMap’s lookup service.</p>
     <div class="acts" id="snapacts" hidden>
-      <button id="dlsnap" class="btn">Download snapped route (GPX)</button>
+      <button id="dlsnap" class="btn">Snapped route (GPX)</button>
       <button id="unsnap" class="btn">Remove suggestion</button>
     </div>
   </section>
 
   <section id="help">
-    <h2>How to read the results</h2>
+    <h2>About the results</h2>
     <p>Your files are read in this browser and are not uploaded. The map background loads tiles from OpenStreetMap, which can see the area you are viewing. Turn it off above to avoid that.</p>
     <details><summary>How the route is estimated</summary>
       <p>Files are lined up in order along the route, so crossings and out-and-back sections stay separate. A weighted least squares fit then finds the line closest to all of them, with a small smoothing term. With three or more recordings, files that agree with the rest count for more, and a file’s bad stretches count for less. The fit is repeated until the line settles.</p>

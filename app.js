@@ -55,7 +55,7 @@ const slim = f => ({ name: f.name, traced: f.traced, pts: f.pts });
 
 async function refresh(refit) {
   const mine = ++run; snapped = null; res = null; $('snapacts').hidden = true; $('snapnote').textContent = snapText;
-  document.body.classList.toggle('empty', files.length < 2); $('clear').disabled = !files.length;
+  document.body.classList.toggle('empty', files.length < 2); $('clear').hidden = !files.length;
   if (!files.length) { check = null; drawFiles(); clearMap(); $('answer').innerHTML = '<p class="lead">Add two or more GPX files of the same route to see where they agree, where they don’t, and the most likely true line.</p>'; $('spots').innerHTML = ''; return; }
   $('answer').innerHTML = '<p class="lead" id="busy">Checking that the files overlap</p>';
   try {
@@ -77,13 +77,14 @@ const med = a => { const s = Float64Array.from(a).sort(); return s[s.length >> 1
 function drawFiles() {
   const g = files.length - (check ? files.filter(f => f.fits).length : 0);
   $('overlapsum').textContent = !files.length ? 'No files yet.' : files.length < 2 ? 'Needs at least two files.' : g === 0 ? `All ${files.length} files cover the same route.` : `${files.length - g} of ${files.length} files cover the same route. The rest are left out.`;
+  const open = new Set([...document.querySelectorAll('#files details[open]')].map(x => x.dataset.id));
   $('files').innerHTML = files.map((f, i) => {
     const on = used.includes(f), o = check && files.length > 1 ? check.best[i] : null, d = f.pts.find(p => Number.isFinite(p.t));
     const r = res && used.includes(f) ? res.files[used.indexOf(f)] : null;
-    return `<div class="file ${on ? '' : 'out'}"><span class="sw" style="background:var(--f${f.color})"></span><b>${esc(f.name)}</b><span>${o === null ? '' : pct(o) + ' overlap'}</span>
-    ${o === null ? '' : `<span class="bar"><i style="width:${o * 100}%"></i></span>`}
-    <span class="meta">${[check ? km(check.len[i]) : '', d ? new Date(d.t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'no dates', f.device ? esc(f.device) : ''].filter(Boolean).join(' · ')}${r && r.flip ? ' · recorded in the other direction' : ''}</span>
-    <span class="ctl"><label><input type="checkbox" id="on${f.id}" data-on="${f.id}" ${on ? 'checked' : ''}> Use</label><select id="ty${f.id}" data-type="${f.id}" aria-label="Type of file for ${esc(f.name)}"><option value="gps" ${f.traced ? '' : 'selected'}>GPS recording</option><option value="traced" ${f.traced ? 'selected' : ''}>Traced on a map</option></select><button class="rm" data-rm="${f.id}">Remove</button></span></div>`;
+    const meta = [check ? km(check.len[i]) : '', d ? new Date(d.t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '', f.traced ? 'traced on a map' : '', r && r.flip ? 'other direction' : ''].filter(Boolean).join(' · ');
+    return `<div class="file ${on ? '' : 'out'}" style="--c:var(--f${f.color})"><label for="on${f.id}"><input type="checkbox" id="on${f.id}" data-on="${f.id}" ${on ? 'checked' : ''}><span><b>${esc(f.name)}</b><small>${meta}</small></span></label>
+    <span class="ov">${o === null ? '' : `${pct(o)}<small>overlap</small>`}</span>
+    <details data-id="${f.id}" ${open.has(String(f.id)) ? 'open' : ''}><summary aria-label="Options for ${esc(f.name)}"></summary><div>${f.device ? `<small>Recorded with ${esc(f.device)}</small>` : ''}<select id="ty${f.id}" data-type="${f.id}" aria-label="Type of file for ${esc(f.name)}"><option value="gps" ${f.traced ? '' : 'selected'}>GPS recording</option><option value="traced" ${f.traced ? 'selected' : ''}>Traced on a map</option></select><button class="link" data-rm="${f.id}">Remove</button></div></details></div>`;
   }).join('');
 }
 
@@ -150,12 +151,12 @@ function drawMap(refit) {
   else L.polyline(R, { color: '#141414', weight: 4, interactive: false }).addTo(layer);
   if (snapped) L.polyline(snapped.route.map(p => [p.lat, p.lon]), { color: '#a0148c', weight: 3, dashArray: '8 6', interactive: false }).addTo(layer);
   show.forEach((s, i) => { if (s.kind !== 'missing') L.marker(R[s.at], { icon: L.divIcon({ className: 'pin', html: String(i + 1), iconSize: [27, 27], iconAnchor: [-4, 31] }), keyboard: false }).on('click', () => goSpot(i)).addTo(layer); });
-  $('key').innerHTML = ($('showband').checked ? [['#141414', 'Estimate good to 5 m'], ['#8a5a00', '5 to 10 m'], ['#c42f2f', 'worse than 10 m']] : [['#141414', 'Estimated route']]).concat([['rgba(255,90,79,.45)', 'Files disagree']], snapped ? [['#a0148c', 'Snap suggestion']] : []).map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('');
+  $('key').innerHTML = ($('showband').checked ? [['#141414', 'Good to 5 m'], ['#8a5a00', '5 to 10 m'], ['#c42f2f', 'worse than 10 m']] : [['#141414', 'Estimated route']]).concat([['rgba(255,90,79,.45)', 'Files disagree']], snapped ? [['#a0148c', 'Snap suggestion']] : []).map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('');
 }
 function mark(i) {
   if (!map || !res) return; const p = i === null ? null : res.route[i];
   if (!p) { if (dot) { dot.remove(); dot = null; } return; }
-  if (!dot) dot = L.circleMarker(p, { radius: 8, color: '#141414', weight: 3, fillColor: '#ffc533', fillOpacity: 1, interactive: false }).addTo(layer); else dot.setLatLng(p);
+  if (!dot) dot = L.circleMarker(p, { radius: 8, color: '#0c2a25', weight: 3, fillColor: '#d9ff43', fillOpacity: 1, interactive: false }).addTo(layer); else dot.setLatLng(p);
 }
 function goSpot(i) { const s = spots[i]; if (!s) return; const a = Math.max(0, s.a - 15), b = s.b + 15; map.fitBounds(L.latLngBounds(res.route.slice(a, b).map(p => [p.lat, p.lon])), { padding: [40, 40], maxZoom: 18.5 }); mark(s.at); if (innerWidth <= 940) $('mapwrap').scrollIntoView({ block: 'start' }); }
 

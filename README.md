@@ -34,4 +34,4 @@ The tests simulate recordings of a known route and check that the estimate is cl
 
 In the repository's Settings, open Pages, choose "Deploy from a branch", then `main` and `/ (root)`.
 
-Leaflet 1.9.4 is included in `vendor/` under its BSD 2-Clause licence.
+Leaflet 1.9.4 (BSD 2-Clause) and the Figtree font (SIL Open Font License) are included in `vendor/`.
