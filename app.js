@@ -7,7 +7,7 @@ const sign = v => (v > 0 ? '+' : v < 0 ? '−' : '') + m(Math.abs(v));
 const MAPCOL = ['#257de0', '#f47230', '#00a888', '#d28e05', '#e24d8b', '#008a17', '#6a4ce2', '#ec4647', '#777777'];
 
 const snapText = $('snapnote').textContent;
-let files = [], nextId = 0, check = null, res = null, used = [], spots = [], ignored = [], allSpots = false, isExample = false, snapped = null, run = 0;
+let files = [], nextId = 0, check = null, res = null, used = [], spots = [], ignored = [], allSpots = false, win = null, muted = new Set(), acc = null, isExample = false, snapped = null, run = 0;
 
 /* ---------- reading files ---------- */
 function parse(text, name) {
@@ -69,7 +69,7 @@ async function refresh(refit) {
       return;
     }
     const r = await job({ tracks: used.map(slim) }, t => { if (mine === run && $('busy')) $('busy').textContent = t; }); if (mine !== run) return;
-    document.body.classList.remove('empty'); res = r; allSpots = false; drawAll(refit);
+    document.body.classList.remove('empty'); res = r; allSpots = false; win = null; muted.clear(); drawAll(refit);
   } catch (e) { if (mine === run) $('answer').innerHTML = `<p class="lead">${esc(e.message)}</p>`; }
 }
 
@@ -91,7 +91,7 @@ function drawFiles() {
 
 function drawAll(refit) {
   if (document.body.dataset.view !== 'results') { drawFiles(); return; }
-  drawFiles(); drawAnswer(); drawTable(); drawSpots(); drawMap(refit); drawCharts();
+  drawFiles(); drawAnswer(); drawTable(); drawSpots(); drawMap(refit); drawCharts(); drawAccuracy();
 }
 function drawAnswer() {
   const r = res, xy = med(r.conf), z = r.vert && med(r.vert.conf), gps = r.vote.filter(Boolean).length, lim = +$('limit').value;
@@ -115,9 +115,9 @@ function rng(a, d) { if (!a.length) return '–'; const x = Math.min(...a).toFix
 
 function drawTable() {
   const r = res;
-  $('table').innerHTML = `<thead><tr><th>File</th><th>Typical sideways<br>difference</th><th>95% of points<br>within</th><th>Worst</th><th>Height<br>offset</th><th>Climb</th><th>Distance</th><th>Route<br>compared</th><th>Say in<br>the route</th></tr></thead><tbody>` +
-    used.map((f, k) => [f, r.files[k], k]).sort((a, b) => a[1].typical - b[1].typical).map(([f, x, k]) => `<tr><td><i style="background:var(--f${f.color})"></i>${esc(f.name)}</td><td>${m(x.typical)} m</td><td>${m(x.p95)} m</td><td>${m(x.worst)} m</td><td>${x.z ? sign(x.z.bias) + ' m' : '–'}</td><td>${x.z ? Math.round(x.z.climb) + ' m' : '–'}</td><td>${km(x.len)}</td><td>${pct(x.cover)}</td><td>${r.vote[k] ? pct(x.share) : 'none'}</td></tr>`).join('') +
-    `<tr class="est"><td>Estimated route</td><td></td><td></td><td></td><td></td><td>${r.vert ? Math.round(r.vert.climb) + ' m' : '–'}</td><td>${km(r.length)}</td><td></td><td></td></tr></tbody>`;
+  $('table').innerHTML = `<thead><tr><th>File</th><th>Distance</th><th>Climb</th><th>Height<br>offset</th><th>Route<br>compared</th><th>Say in<br>the route</th></tr></thead><tbody>` +
+    used.map((f, k) => [f, r.files[k], k]).map(([f, x, k]) => `<tr><td><i style="background:var(--f${f.color})"></i>${esc(f.name)}</td><td>${km(x.len)}</td><td>${x.z ? Math.round(x.z.climb) + ' m' : '–'}</td><td>${x.z ? sign(x.z.bias) + ' m' : '–'}</td><td>${pct(x.cover)}</td><td>${r.vote[k] ? pct(x.share) : 'none'}</td></tr>`).join('') +
+    `<tr class="est"><td>Estimated route</td><td>${km(r.length)}</td><td>${r.vert ? Math.round(r.vert.climb) + ' m' : '–'}</td><td></td><td></td><td></td></tr></tbody>`;
 }
 
 function drawSpots() {
@@ -219,33 +219,175 @@ function goSpot(i, list = spots) { const s = list[i]; if (!s) return; const a = 
 
 /* ---------- charts ---------- */
 const nice = (lo, hi, n) => { const w = (hi - lo) / n || 1, p = 10 ** Math.floor(Math.log10(w)), s = [1, 2, 5, 10].map(q => q * p).find(q => q >= w), o = []; for (let v = Math.ceil(lo / s) * s; v <= hi + 1e-9; v += s) o.push(+v.toFixed(6)); return o; };
-function chart(el, H, series, band, lo, hi, fmt, tip) {
-  const W = el.clientWidth; if (W < 80) return; const n = res.s.length, l = 44, rt = 10, t = 8, b = 26, X = i => l + (W - l - rt) * res.s[i] / res.length, Y = v => t + (H - t - b) * (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo), N = Math.min(n, Math.round(W * 1.2)), step = n / N;
-  // Each column shows its most extreme value, so short spikes are not lost.
-  const path = s => { let d = '', pen = false; for (let c = 0; c < N; c++) { const a = Math.floor(c * step), z = Math.max(a + 1, Math.floor((c + 1) * step)); let at = -1; for (let i = a; i < z; i++) if (Number.isFinite(s.v[i]) && (!s.ok || s.ok[i]) && (at < 0 || Math.abs(s.v[i] - (s.mid || 0)) > Math.abs(s.v[at] - (s.mid || 0)))) at = i; if (at < 0) { pen = false; continue; } d += (pen ? 'L' : 'M') + X(at).toFixed(1) + ' ' + Y(s.v[at]).toFixed(1); pen = true; } return d; };
-  let up = '', dn = ''; for (let c = 0; c < N; c++) { const i = Math.min(n - 1, Math.floor(c * step)); up += (c ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(band[i][1]).toFixed(1); dn = 'L' + X(i).toFixed(1) + ' ' + Y(band[i][0]).toFixed(1) + dn; }
-  el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${fmt.label}">` +
-    nice(lo, hi, 4).map(v => `<line x1="${l}" x2="${W - rt}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${l - 6}" y="${Y(v) + 4}" text-anchor="end">${v < 0 ? '−' + -v : v}</text>`).join('') +
-    nice(0, res.length / 1000, W < 500 ? 4 : 8).map(v => `<text x="${l + (W - l - rt) * v * 1000 / res.length}" y="${H - 6}" text-anchor="${v ? 'middle' : 'start'}">${v}${v ? '' : ' km'}</text>`).join('') +
-    `<path d="${up}${dn}Z" fill="var(--dim)" opacity=".28"/>` + series.map(s => `<path d="${path(s)}" fill="none" stroke="${s.c}" stroke-width="${s.w || 1.6}" stroke-linejoin="round" ${s.dash ? 'stroke-dasharray="5 4"' : ''}/>`).join('') +
-    `<line class="x" y1="${t}" y2="${H - b}" stroke="var(--ink)" visibility="hidden"/></svg><div class="tip" hidden></div>`;
-  const line = el.querySelector('.x'), box = el.querySelector('.tip');
-  el.onpointermove = e => { const x = e.clientX - el.getBoundingClientRect().left, d = Math.max(0, Math.min(1, (x - l) / (W - l - rt))) * res.length; let i = Math.min(n - 1, Math.round(d / res.length * (n - 1))); line.setAttribute('x1', X(i)); line.setAttribute('x2', X(i)); line.setAttribute('visibility', 'visible'); box.innerHTML = `${km(res.s[i])}<br>` + tip(i); box.hidden = false; box.style.left = Math.max(0, x > W / 2 ? X(i) - box.offsetWidth - 10 : Math.min(W - box.offsetWidth, X(i) + 10)) + 'px'; mark(i); };
-  el.onpointerleave = () => { line.setAttribute('visibility', 'hidden'); box.hidden = true; mark(null); };
+const view0 = () => win || [0, res.length];
+const nodeAt = d => Math.max(0, Math.min(res.s.length - 1, Math.round(d / res.length * (res.s.length - 1))));
+const label = v => v < 0 ? '−' + -v : String(v);
+let queued = 0, later = 0;
+// Shows metres a to b of the route in both graphs. The accuracy analysis follows once the movement stops.
+function zoomTo(a, b) {
+  const L = res.length, w = Math.min(L, Math.max(Math.min(60, L), 12 * res.h, b - a)), mid = (a + b) / 2; a = Math.max(0, Math.min(L - w, mid - w / 2));
+  win = w > L * .995 ? null : [a, a + w];
+  if (!queued) queued = requestAnimationFrame(() => { queued = 0; if (res) drawCharts(); });
+  clearTimeout(later); later = setTimeout(() => res && drawAccuracy(), 180);
 }
+const zoomBy = (f, at) => { const [a, b] = view0(), c = at === undefined ? (a + b) / 2 : at; zoomTo(...((x, y) => { if (y - x >= res.length) return [0, res.length]; const s = Math.max(0, -x) - Math.max(0, y - res.length); return [x + s, y + s]; })(c - (c - a) * f, c + (b - c) * f)); };
+const panBy = d => { const [a, b] = view0(), q = Math.max(-a, Math.min(res.length - b, d)); zoomTo(a + q, b + q); };
+
+function chart(el, H, series, band, lo, hi, fmt, tip) {
+  const W = el.clientWidth; if (W < 80) return;
+  const [d0, d1] = view0(), i0 = Math.max(0, nodeAt(d0) - 1), i1 = Math.min(res.s.length - 1, nodeAt(d1) + 1), n = i1 - i0 + 1, l = 44, rt = 10, t = 8, b = 26, pw = W - l - rt;
+  const Xd = d => l + pw * (d - d0) / (d1 - d0), X = i => Xd(res.s[i]), Y = v => t + (H - t - b) * (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo), N = Math.min(n, Math.round(W * 1.2)), step = n / N, id = el.id + 'clip';
+  // Each column shows its most extreme value, so short spikes are not lost.
+  const path = s => { let d = '', pen = false; for (let c = 0; c < N; c++) { const a = i0 + Math.floor(c * step), z = Math.min(i1 + 1, Math.max(a + 1, i0 + Math.floor((c + 1) * step))); let at = -1; for (let i = a; i < z; i++) if (Number.isFinite(s.v[i]) && (!s.ok || s.ok[i]) && (at < 0 || Math.abs(s.v[i] - (s.mid || 0)) > Math.abs(s.v[at] - (s.mid || 0)))) at = i; if (at < 0) { pen = false; continue; } d += (pen ? 'L' : 'M') + X(at).toFixed(1) + ' ' + Y(s.v[at]).toFixed(1); pen = true; } return d; };
+  let up = '', dn = ''; for (let c = 0; c < N; c++) { const i = c === N - 1 ? i1 : i0 + Math.floor(c * step); up += (c ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(band[i][1]).toFixed(1); dn = 'L' + X(i).toFixed(1) + ' ' + Y(band[i][0]).toFixed(1) + dn; }
+  el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${fmt.label}"><clipPath id="${id}"><rect x="${l}" y="0" width="${pw}" height="${H - b + 2}"/></clipPath>` +
+    nice(lo, hi, 4).map(v => `<line x1="${l}" x2="${W - rt}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${l - 6}" y="${Y(v) + 4}" text-anchor="end">${label(v)}</text>`).join('') +
+    nice(d0 / 1000, d1 / 1000, W < 500 ? 4 : 8).map((v, i) => { const x = Xd(v * 1000); return `<text x="${x}" y="${H - 6}" text-anchor="${x < l + 12 ? 'start' : x > W - 30 ? 'end' : 'middle'}">${v}${i ? '' : ' km'}</text>`; }).join('') +
+    `<g clip-path="url(#${id})"><path d="${up}${dn}Z" fill="var(--dim)" opacity=".28"/>` + series.map(s => `<path d="${path(s)}" fill="none" stroke="${s.c}" stroke-width="${s.w || 1.6}" stroke-linejoin="round" ${s.dash ? 'stroke-dasharray="5 4"' : ''}/>`).join('') +
+    `</g><rect class="pick" y="${t}" height="${H - b - t}" fill="var(--ink)" opacity=".14" visibility="hidden"/><line class="x" y1="${t}" y2="${H - b}" stroke="var(--ink)" visibility="hidden"/></svg><div class="tip" hidden></div>`;
+  const line = el.querySelector('.x'), box = el.querySelector('.tip'), pick = el.querySelector('.pick'), px = e => e.clientX - el.getBoundingClientRect().left, dist = x => d0 + Math.max(0, Math.min(1, (x - l) / pw)) * (d1 - d0);
+  const hide = () => { line.setAttribute('visibility', 'hidden'); box.hidden = true; mark(null); };
+  const show = x => { const i = nodeAt(dist(x)), q = Math.max(l, Math.min(W - rt, X(i))); line.setAttribute('x1', q); line.setAttribute('x2', q); line.setAttribute('visibility', 'visible'); box.innerHTML = `${km(res.s[i])}<br>` + tip(i); box.hidden = false; box.style.left = Math.max(0, x > W / 2 ? q - box.offsetWidth - 10 : Math.min(W - box.offsetWidth, q + 10)) + 'px'; mark(i); };
+  // Fingers and drags outlive a redraw, so they are kept on the element.
+  const G = el.held || (el.held = { p: new Map(), from: null });
+  el.onpointerdown = e => { if (e.button) return; G.p.set(e.pointerId, px(e)); if (e.pointerType === 'mouse') { e.preventDefault(); el.setPointerCapture(e.pointerId); G.from = px(e); } else { G.from = null; if (G.p.size === 1) show(px(e)); } };
+  el.onpointermove = e => {
+    const x = px(e), was = G.p.get(e.pointerId);
+    if (was === undefined) { if (e.pointerType === 'mouse') show(x); return; }
+    if (e.pointerType === 'mouse') {
+      if (e.shiftKey) { G.from = null; pick.setAttribute('visibility', 'hidden'); } if (G.from === null) { G.p.set(e.pointerId, x); if (win) panBy((was - x) / pw * (d1 - d0)); return; }
+      show(x); const a = Math.max(l, Math.min(G.from, x)), z = Math.min(W - rt, Math.max(G.from, x)); pick.setAttribute('visibility', z - a > 6 ? 'visible' : 'hidden'); pick.setAttribute('x', a); pick.setAttribute('width', Math.max(0, z - a)); return;
+    }
+    if (G.p.size === 2) { // pinch: keep the places under both fingers under them
+      const o = [...G.p.entries()].find(q => q[0] !== e.pointerId)[1], w0 = Math.abs(was - o), w1 = Math.abs(x - o); G.p.set(e.pointerId, x);
+      if (w0 > 8 && w1 > 8) { const f = w0 / w1, c0 = (was + o) / 2, c1 = (x + o) / 2, at = d0 + (c0 - l) / pw * (d1 - d0), w = (d1 - d0) * f, a = at - (c1 - l) / pw * w; hide(); if (w >= res.length) zoomTo(0, res.length); else { const s = Math.max(0, -a) - Math.max(0, a + w - res.length); zoomTo(a + s, a + w + s); } }
+      return;
+    }
+    if (G.p.size > 2) return; G.p.set(e.pointerId, x);
+    if (win) { hide(); panBy((was - x) / pw * (d1 - d0)); } else show(x);
+  };
+  const end = e => { const had = G.p.delete(e.pointerId); if (had && e.type === 'pointerup' && G.from !== null && Math.abs(px(e) - G.from) > 6) { const a = dist(G.from), z = dist(px(e)); hide(); zoomTo(Math.min(a, z), Math.max(a, z)); } pick.setAttribute('visibility', 'hidden'); G.from = null; };
+  el.onpointerup = el.onpointercancel = end;
+  el.onpointerleave = e => { if (e.pointerType !== 'mouse') G.p.delete(e.pointerId); if (!G.p.size) hide(); };
+  el.ondblclick = () => zoomTo(0, res.length);
+  el.onwheel = e => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomBy(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * .01), dist(px(e))); } else if (win && Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); panBy(e.deltaX / pw * (d1 - d0)); } };
+}
+
+// The whole route in miniature, with the part in view marked. Its height is how far apart the files are.
+function drawStrip() {
+  const el = $('strip'), W = el.clientWidth, H = 44; if (W < 80) return; const [a, b] = view0(), L = res.length, X = d => d / L * W, n = res.apart.length, top = Math.max(10, ...Array.from({ length: Math.ceil(n / 5000) }, (_, q) => Math.max(...res.apart.subarray(q * 5000, (q + 1) * 5000))));
+  let d = `M0 ${H}`; for (let x = 0; x < W; x++) { let v = 0; for (let i = Math.floor(x / W * n); i < Math.max(Math.floor(x / W * n) + 1, Math.floor((x + 1) / W * n)); i++) v = Math.max(v, res.apart[i]); d += `L${x} ${(H - 4 - v / top * (H - 10)).toFixed(1)}`; }
+  const x0 = X(a), x1 = Math.max(x0 + 6, X(b));
+  el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}"><path d="${d}L${W} ${H}Z" fill="var(--dim)" opacity=".45"/>${win ? `<path d="M0 0H${x0}V${H}H0ZM${x1} 0H${W}V${H}H${x1}Z" fill="var(--bg)" opacity=".7"/><rect x="${x0 + 1}" y="1" width="${Math.max(3, x1 - x0 - 2)}" height="${H - 2}" rx="6" fill="none" stroke="var(--ink)" stroke-width="2"/>` : ''}</svg>`;
+  const at = e => (e.clientX - el.getBoundingClientRect().left) / W * L, near = 14 / W * L;
+  el.onpointerdown = e => { el.setPointerCapture(e.pointerId); const p = at(e), [a, b] = view0(); el.how = !win ? { kind: 'new', p } : Math.abs(p - a) < near ? { kind: 'edge', p: b } : Math.abs(p - b) < near ? { kind: 'edge', p: a } : p > a && p < b ? { kind: 'move', p: p - a } : { kind: 'move', p: (b - a) / 2 }; if (win) el.onpointermove(e); };
+  el.onpointermove = e => { const h = el.how; if (!h) return; const p = at(e), [a, b] = view0(); if (h.kind === 'move') panBy(p - h.p - a); else if (h.kind === 'edge' || Math.abs(p - h.p) > near) zoomTo(Math.max(0, Math.min(p, h.p)), Math.min(L, Math.max(p, h.p))); };
+  el.onpointerup = el.onpointercancel = () => { el.how = null; };
+}
+
+const row = (f, t) => `<i style="background:var(--f${f.color})"></i>${esc(f.name.length > 26 ? f.name.slice(0, 25) + '…' : f.name)}: ${t}<br>`;
 function drawCharts() {
-  if (!res) return; const r = res, col = f => `var(--f${f.color})`;
-  const top = Math.min(60, Math.max(12, ...r.files.map(f => f.worst), Math.max(...r.conf)) * 1.05);
-  const row = (f, t) => `<i style="background:${col(f)}"></i>${esc(f.name.length > 26 ? f.name.slice(0, 25) + '…' : f.name)}: ${t}<br>`;
-  chart($('c1'), 230, used.map((f, k) => ({ v: r.off[k], ok: r.ok[k], c: col(f), dash: f.traced })), Array.from(r.conf, v => [-v, v]), -top, top, { label: 'Sideways difference of each file from the estimated route' },
+  if (!res) return; const r = res, col = f => `var(--f${f.color})`, [d0, d1] = view0(), i0 = nodeAt(d0), i1 = nodeAt(d1);
+  $('range').textContent = win ? `${km(d0)} to ${km(d1)}` : `Whole route, ${km(r.length)}`; $('zout').disabled = $('zall').disabled = $('zleft').disabled = $('zright').disabled = !win;
+  if (win) { $('zleft').disabled = d0 < 1; $('zright').disabled = d1 > r.length - 1; } $('zin').disabled = d1 - d0 <= Math.max(60, 12 * r.h) * 1.01;
+  drawStrip();
+  let top = win ? 3 : 12; for (let i = i0; i <= i1; i++) { top = Math.max(top, r.conf[i]); for (let k = 0; k < r.off.length; k++) if (r.ok[k][i]) top = Math.max(top, Math.abs(r.off[k][i])); } top = Math.min(60, top) * 1.05;
+  chart($('c1'), 260, used.map((f, k) => ({ v: r.off[k], ok: r.ok[k], c: col(f), dash: f.traced })), Array.from(r.conf, v => [-v, v]), -top, top, { label: 'Sideways difference of each file from the estimated route' },
     i => used.map((f, k) => row(f, r.ok[k][i] ? `${m(Math.abs(r.off[k][i]))} m ${r.off[k][i] > 0 ? 'right' : 'left'}` : Number.isFinite(r.shift[k].dx[i]) ? 'ignored' : 'not here')).join('') + `Estimate ±${m(r.conf[i])} m`);
   const has = !!r.vert; $('c2').hidden = !has; $('elesub').textContent = has ? 'Metres above sea level: each file, the estimate in bold, and its likely error in grey.' : 'None of these files contain elevation.';
   if (!has) return;
-  const v = r.vert, mid = med(v.z); let lo = Infinity, hi = -Infinity;
-  for (let i = 0; i < v.z.length; i++) { lo = Math.min(lo, v.z[i] - v.conf[i]); hi = Math.max(hi, v.z[i] + v.conf[i]); v.off.forEach(o => { if (Number.isFinite(o[i])) { lo = Math.min(lo, v.z[i] + o[i]); hi = Math.max(hi, v.z[i] + o[i]); } }); }
-  const p = Math.max(3, (hi - lo) * .05); lo -= p; hi += p;
-  chart($('c2'), 230, used.map((f, k) => ({ v: v.z.map((z, i) => z + v.off[k][i]), c: col(f), dash: f.traced, mid })).concat({ v: v.z, c: 'var(--ink)', w: 2.6, mid }), Array.from(v.z, (z, i) => [z - v.conf[i], z + v.conf[i]]), lo, hi, { label: 'Elevation of each file and the estimate' },
-    i => used.map((f, k) => Number.isFinite(v.off[k][i]) ? row(f, `${Math.round(v.z[i] + v.off[k][i])} m`) : '').join('') + `Estimate ${Math.round(v.z[i])} m ±${m(v.conf[i])} m`);
+  const v = r.vert, mid = med(v.z.subarray(i0, i1 + 1)); let lo = Infinity, hi = -Infinity;
+  for (let i = i0; i <= i1; i++) { lo = Math.min(lo, v.z[i] - v.conf[i]); hi = Math.max(hi, v.z[i] + v.conf[i]); v.off.forEach(o => { if (Number.isFinite(o[i])) { lo = Math.min(lo, v.z[i] + o[i]); hi = Math.max(hi, v.z[i] + o[i]); } }); }
+  const p = Math.max(1, (hi - lo) * .05); lo -= p; hi += p;
+  chart($('c2'), 260, used.map((f, k) => ({ v: v.z.map((z, i) => z + v.off[k][i]), c: col(f), dash: f.traced, mid })).concat({ v: v.z, c: 'var(--ink)', w: 2.6, mid }), Array.from(v.z, (z, i) => [z - v.conf[i], z + v.conf[i]]), lo, hi, { label: 'Elevation of each file and the estimate' },
+    i => used.map((f, k) => Number.isFinite(v.off[k][i]) ? row(f, `${m(v.z[i] + v.off[k][i])} m`) : '').join('') + `Estimate ${m(v.z[i])} m ±${m(v.conf[i])} m`);
+}
+$('zoomhelp').textContent = matchMedia('(pointer:coarse)').matches ? 'Pinch either graph to zoom in and drag to move along the route. Both graphs and the accuracy analysis below follow.' : 'Drag across either graph to zoom to that part, and hold Shift while dragging to move along. Both graphs and the accuracy analysis below follow. Double-click to go back.';
+$('zin').onclick = () => zoomBy(.5); $('zout').onclick = () => zoomBy(2); $('zall').onclick = () => zoomTo(0, res.length);
+$('zleft').onclick = () => { const [a, b] = view0(); panBy(-(b - a) / 2); }; $('zright').onclick = () => { const [a, b] = view0(); panBy((b - a) / 2); };
+$('zmap').onclick = () => { const [a, b] = view0().map(nodeAt); map.fitBounds(L.latLngBounds(res.route.slice(a, b + 1).map(p => [p.lat, p.lon])), { padding: [30, 30], maxZoom: 19 }); $('mapwrap').scrollIntoView({ block: 'start' }); };
+
+/* ---------- accuracy analysis ---------- */
+const fair = () => document.querySelector('[name=basis]:checked').value === 'fair';
+const shown = () => acc.files.filter(f => !muted.has(used[f.k].id));
+const point = ([e, n]) => { const d = Math.hypot(e, n); return `${m(d)} m ${['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(Math.atan2(e, n) / Math.PI * 4 + 8) % 8]}`; };
+// How sure the average offset is, along its own direction.
+const offRange = f => f.avg ? 1.96 * Math.sqrt((f.avg[0] ** 2 * f.e.sd ** 2 / Math.max(1, f.e.count) + f.avg[1] ** 2 * f.n.sd ** 2 / Math.max(1, f.n.count)) / (f.avg[0] ** 2 + f.avg[1] ** 2 || 1)) : NaN;
+
+function drawAccuracy() {
+  if (!res || document.body.dataset.view !== 'results') return; const [d0, d1] = view0();
+  acc = Stats.accuracy(res, fair(), nodeAt(d0), nodeAt(d1));
+  $('basisnote').textContent = fair() ? (used.length === 2 ? 'With two files, each one is compared directly with the other.' : 'Each file is compared with a route worked out from the other files only, so it cannot be flattered by its own share of the result. These figures include some of the other files’ error, so they are slightly pessimistic.') : 'Each file is compared with the final route, which it helped to make. These figures are slightly flattering, most of all with few files.';
+  $('where').textContent = win ? `For ${km(d0)} to ${km(d1)}, the part shown in the graphs above` : 'For the whole route';
+  $('mute').innerHTML = used.map(f => `<label class="chip" style="--c:var(--f${f.color})"><input type="checkbox" data-mute="${f.id}" ${muted.has(f.id) ? '' : 'checked'}><i></i>${esc(f.name)}</label>`).join('');
+  drawFindings(); drawStats(); drawPlots();
+}
+$('mute').onchange = e => { const id = +e.target.dataset.mute; e.target.checked ? muted.delete(id) : muted.add(id); drawPlots(); };
+for (const b of document.querySelectorAll('[name=basis]')) b.onchange = drawAccuracy;
+for (const b of document.querySelectorAll('[name=dist]')) b.onchange = () => drawPlots();
+function drawPlots() { drawTarget(); drawGauge(); drawCdf(); }
+
+function drawFindings() {
+  const out = [], add = (a, b) => out.push(`<li><b>${a}</b><span>${b}</span></li>`), { files, all } = acc, nm = f => esc(used[f.k].name), rec = files.filter(f => res.vote[f.k] && f.side);
+  if (!rec.length) { $('findings').innerHTML = '<li><b>Nothing to compare here</b><span>Only one file covers this part of the route.</span></li>'; return; }
+  if (all.e && all.n) {
+    if (Stats.differs(all.e, all.n)) { const ns = all.n.rms < all.e.rms; add(`${ns ? 'North/south' : 'East/west'} is more accurate`, `North/south error is ${m(all.n.rms)} m and east/west is ${m(all.e.rms)} m (RMS, all recordings together).`); }
+    else add('No clear difference between directions', `North/south error is ${m(all.n.rms)} m and east/west is ${m(all.e.rms)} m (RMS), which is within what chance would give.`);
+  } else add(`Only ${all.e ? 'east/west' : 'north/south'} error can be judged`, `This part of the route runs mostly ${all.e ? 'north and south' : 'east and west'}, and GPS tracks only show error across the path. It is ${m((all.e || all.n || all.side).rms)} m (RMS).`);
+  if (all.up) { const x = all.up.rms / all.side.rms; add(!Stats.differs(all.up, all.side) ? 'Elevation and position are about equally accurate' : x > 1 ? 'Elevation is less accurate than position' : 'Elevation is more accurate than position', `Elevation error is ${m(all.up.rms)} m and sideways error is ${m(all.side.rms)} m (RMS).`); }
+  if (rec.length > 2) { const s = [...rec].sort((a, b) => a.side.rms - b.side.rms), [a, b] = s, z = s.at(-1); add(Stats.differs(a.side, b.side) ? `${nm(a)} is the closest` : `${nm(a)} and ${nm(b)} are the closest`, `${Stats.differs(a.side, b.side) ? `Its sideways error is ${m(a.side.rms)} m` : `Their sideways errors are ${m(a.side.rms)} m and ${m(b.side.rms)} m, too similar to separate`}. ${nm(z)} is furthest off at ${m(z.side.rms)} m (RMS).`); }
+  const pushed = rec.filter(f => f.avg && Math.hypot(...f.avg) > Math.max(1, offRange(f) * 1.3));
+  if (rec.length > 2 && pushed.length) add('Steady sideways shift', pushed.map(f => `${nm(f)} sits about ${point(f.avg)} of the others (±${m(offRange(f))} m).`).join(' '));
+  else if (rec.length > 2 && rec.some(f => f.avg)) add('No steady sideways shift', 'No recording is clearly pushed in one direction. The sideways error is mostly random drift.');
+  const high = rec.filter(f => f.up && f.up.real && Math.abs(f.up.avg) > 2);
+  if (rec.length > 2 && high.length) add('Steady height offset', high.map(f => `${nm(f)} reads ${m(Math.abs(f.up.avg))} m too ${f.up.avg > 0 ? 'high' : 'low'} compared with the others.`).join(' '));
+  const spiky = rec.filter(f => f.side.p95 > 4.5 * f.side.p50 && f.side.p95 > 6);
+  if (spiky.length) add('A few bad stretches', spiky.map(f => `${nm(f)} is usually within ${m(f.side.p50)} m, but 5% of it is more than ${m(f.side.p95)} m off.`).join(' '));
+  const dr = rec.map(f => f.side.drift).filter(Number.isFinite); if (dr.length && !win) add('Error drifts slowly', `It takes about ${Math.round(med(dr) / 5) * 5} m of travel before a file’s error changes. Recording points more often would not reduce it, but another trip would.`);
+  $('findings').innerHTML = out.join('');
+}
+
+function drawStats() {
+  const S = [...acc.files].sort((a, b) => (a.side ? a.side.rms : 1e9) - (b.side ? b.side.rms : 1e9)), v = (x, u = ' m') => x === null || x === undefined || !Number.isFinite(x) ? '–' : m(x) + u, dot = f => `<i style="background:var(--f${used[f.k].color})"></i>${esc(used[f.k].name)}`;
+  $('stats').innerHTML = `<thead><tr><th>File</th><th>Sideways<br>RMS</th><th>50%<br>within</th><th>95%<br>within</th><th>Worst</th><th>North/south<br>RMS</th><th>East/west<br>RMS</th><th>Average<br>offset</th><th>Elevation<br>RMS</th><th>Height<br>offset</th><th>Error<br>changes over</th><th>Own<br>error</th></tr></thead><tbody>` +
+    S.map(f => { const s = f.side || {}, u = f.up; return `<tr><td>${dot(f)}</td><td>${v(s.rms)}</td><td>${v(s.p50)}</td><td>${v(s.p95)}</td><td>${v(s.max)}</td><td>${v(f.n && f.n.rms)}</td><td>${v(f.e && f.e.rms)}</td><td>${f.avg ? `${point(f.avg)}<small>±${v(offRange(f))}</small>` : '–'}</td><td>${v(u && u.rms)}</td><td>${u ? `${sign(u.avg)} m<small>${Number.isFinite(u.range) ? `±${v(u.range)}` : ''}</small>` : '–'}</td><td>${Number.isFinite(s.drift) ? Math.round(s.drift) + ' m' : '–'}</td><td>${v(res.sigma[f.k])}</td></tr>`; }).join('') + '</tbody>';
+  const most = Math.max(...acc.pairs.flat().filter(x => x !== null), 1);
+  $('pairs').innerHTML = `<thead><tr><th></th>${used.map(f => `<th>${esc(f.name)}</th>`).join('')}</tr></thead><tbody>${acc.pairs.map((p, i) => `<tr><td>${dot({ k: i })}</td>${p.map((x, j) => i === j ? '<td></td>' : `<td style="background:color-mix(in srgb,var(--bad) ${x === null ? 0 : Math.round(x / most * 42)}%,transparent)">${x === null ? '–' : m(x)}</td>`).join('')}</tr>`).join('')}</tbody>`;
+}
+
+function drawTarget() {
+  const el = $('target'), W = Math.min(560, el.clientWidth); if (W < 80) return; const fs = shown().filter(f => f.side), c = W / 2, pad = 24;
+  const rings = nice(0, Math.max(3, ...fs.map(f => f.side.p95 * 1.25)), 3).slice(1), step = rings[0] || 1, most = Math.max(3, ...fs.map(f => f.side.p95 * 1.25)), reach = Math.max(0, ...fs.filter(f => f.cov).map(f => Math.max(...Stats.ellipse(f, .95).map(p => Math.hypot(...p))))), top = Math.ceil(Math.max(most, Math.min(most * 1.8, reach)) / step - 1e-9) * step, q = (c - pad) / top, X = e => c + e * q, Y = n => c - n * q, dots = [];
+  let svg = ''; for (let v = step; v <= top + 1e-9; v += step) svg += `<circle cx="${c}" cy="${c}" r="${v * q}" fill="none" stroke="#fff" opacity=".2"/><text x="${c + 5}" y="${Y(v) + 14}">${+v.toFixed(3)} m</text>`;
+  svg += `<path d="M${pad} ${c}H${W - pad}M${c} ${pad}V${W - pad}" stroke="#fff" opacity=".3"/>` + [['N', c, 15], ['S', c, W - 6], ['W', 10, c + 5], ['E', W - 10, c + 5]].map(([t, x, y]) => `<text x="${x}" y="${y}" text-anchor="middle" style="fill:#fff;font-weight:650">${t}</text>`).join('');
+  const a0 = nodeAt(view0()[0]); let beyond = 0, all = 0;
+  svg += fs.map(f => { let d = ''; const s = f.s, n = s.d.length, by = Math.max(1, Math.floor(n / Math.min(500, 1600 / fs.length))); for (let i = 0; i < n; i += by) { const v = s.d[i]; if (v !== v) continue; all++; if (Math.abs(v) > top) { beyond++; continue; } const x = X(v * s.nx[i]), y = Y(v * s.ny[i]); dots.push([x, y, f.k, a0 + i, v * s.nx[i], v * s.ny[i]]); d += `M${x.toFixed(1)} ${y.toFixed(1)}h0`; } return `<path d="${d}" stroke="var(--f${used[f.k].color})" stroke-width="4" stroke-linecap="round" opacity=".5"/>`; }).join('');
+  svg += `<clipPath id="tclip"><circle cx="${c}" cy="${c}" r="${c - pad}"/></clipPath>` + fs.filter(f => f.cov).map(f => { const k = `var(--f${used[f.k].color})`, x = X(f.avg[0]), y = Y(f.avg[1]), P = `M${x - 7} ${y}h14M${x} ${y - 7}v14`; return `<path clip-path="url(#tclip)" d="M${Stats.ellipse(f, .95).map(p => X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('L')}Z" fill="none" stroke="${k}" stroke-width="2"/><path d="${P}" stroke="#0c2a25" stroke-width="7" stroke-linecap="round"/><path d="${P}" stroke="${k}" stroke-width="3.5" stroke-linecap="round"/>`; }).join('');
+  el.innerHTML = `<svg height="${W}" viewBox="0 0 ${W} ${W}" role="img" aria-label="Error of each file by compass direction"><g>${svg}</g><circle class="at" r="7" fill="none" stroke="#fff" stroke-width="2.5" visibility="hidden"/></svg><div class="tip" hidden></div>`;
+  $('targetnote').textContent = !fs.length ? 'No files are switched on.' : (fs.some(f => !f.cov) ? 'This part runs mostly one way, so only error across the path is shown and no outline is drawn. ' : '') + (beyond ? `${pct(beyond / all) === '0%' ? 'Under 1%' : pct(beyond / all)} of places are further out than the plot shows.` : '');
+  const box = el.querySelector('.tip'), at = el.querySelector('.at'), left = () => el.firstChild.getBoundingClientRect();
+  el.onpointermove = el.onpointerdown = e => { const r = left(), x = e.clientX - r.left, y = e.clientY - r.top; let b = null, bd = 400; for (const p of dots) { const d = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (d < bd) { bd = d; b = p; } } if (!b) return el.onpointerleave(); at.setAttribute('cx', b[0]); at.setAttribute('cy', b[1]); at.setAttribute('visibility', 'visible'); box.innerHTML = row(used[b[2]], point([b[4], b[5]])) + `at ${km(res.s[b[3]])}`; box.hidden = false; const ox = r.left - el.getBoundingClientRect().left + b[0]; box.style.left = Math.max(0, Math.min(el.clientWidth - box.offsetWidth, ox - box.offsetWidth / 2)) + 'px'; box.style.top = (b[1] > 90 ? b[1] - box.offsetHeight - 14 : b[1] + 16) + 'px'; mark(b[3]); };
+  el.onpointerleave = () => { box.hidden = true; at.setAttribute('visibility', 'hidden'); mark(null); };
+}
+
+function drawGauge() {
+  const el = $('gauge'), W = el.clientWidth; if (W < 80) return; const fs = shown().filter(f => f.up); if (!fs.length) { el.innerHTML = '<p>There is no elevation to compare here.</p>'; return; }
+  const q = fs.map(f => { const v = Float64Array.from(f.s.z).filter(x => x === x).sort(), at = p => v[Math.min(v.length - 1, Math.floor(p * v.length))]; return { f, lo: at(.025), a: at(.25), b: at(.75), hi: at(.975) }; });
+  let lo = Math.min(-2, ...q.map(x => x.lo)), hi = Math.max(2, ...q.map(x => x.hi)); const g = (hi - lo) * .06; lo -= g; hi += g;
+  const H = Math.max(340, Math.min(600, $('target').clientHeight || 420)), l = 42, Y = v => 10 + (H - 44) * (hi - v) / (hi - lo), w = (W - l) / q.length;
+  el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Elevation error of each file">` + nice(lo, hi, 6).map(v => `<line x1="${l}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="#fff" opacity="${v ? .15 : .6}"/><text x="${l - 8}" y="${Y(v) + 4}" text-anchor="end">${label(v)}</text>`).join('') +
+    q.map((x, i) => { const c = l + w * (i + .5), k = `var(--f${used[x.f.k].color})`, y = Y(x.f.up.avg), P = `M${c - Math.min(14, w * .4)} ${y}h${Math.min(28, w * .8)}`; return `<path d="M${c} ${Y(x.lo)}V${Y(x.hi)}" stroke="${k}" stroke-width="2"/><path d="M${c} ${Y(x.a)}V${Y(x.b)}" stroke="${k}" stroke-width="${Math.min(18, w * .5)}" opacity=".6"/><path d="${P}" stroke="#0c2a25" stroke-width="7" stroke-linecap="round"/><path d="${P}" stroke="${k}" stroke-width="3.5" stroke-linecap="round"/><text x="${c}" y="${H - 8}" text-anchor="middle">${sign(x.f.up.avg)}</text>`; }).join('') + '</svg><div class="tip" hidden></div>';
+  const box = el.querySelector('.tip'); el.onpointermove = el.onpointerdown = e => { const x = e.clientX - el.getBoundingClientRect().left, i = Math.floor((x - l) / w); if (!q[i]) return el.onpointerleave(); const t = q[i]; box.innerHTML = row(used[t.f.k], `average ${sign(t.f.up.avg)} m`) + `Middle half ${sign(t.a)} to ${sign(t.b)} m<br>95% ${sign(t.lo)} to ${sign(t.hi)} m`; box.hidden = false; box.style.left = Math.max(0, Math.min(W - box.offsetWidth, l + w * (i + .5) - box.offsetWidth / 2)) + 'px'; }; el.onpointerleave = () => { box.hidden = true; };
+}
+
+function drawCdf() {
+  const el = $('cdf'), W = el.clientWidth, H = 260; if (W < 80) return; const key = document.querySelector('[name=dist]:checked').value, fs = shown().filter(f => f[key]); if (!fs.length) { el.innerHTML = '<p class="sub">Nothing to compare here.</p>'; return; }
+  const top = Math.max(2, ...fs.map(f => f[key].p95)) * 1.35, l = 44, rt = 14, t = 8, b = 26, X = v => l + (W - l - rt) * v / top, Y = p => t + (H - t - b) * (1 - p), share = (a, v) => { let lo = 0, hi = a.length; while (lo < hi) { const c = (lo + hi) >> 1; if (a[c] <= v) lo = c + 1; else hi = c; } return lo / a.length; };
+  el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of places within each distance">` + [0, .25, .5, .75, .95].map(p => `<line x1="${l}" x2="${W - rt}" y1="${Y(p)}" y2="${Y(p)}" stroke="var(--line)" ${p === .5 || p === .95 ? 'stroke-width="2"' : ''}/><text x="${l - 6}" y="${Y(p) + 4}" text-anchor="end">${p * 100}%</text>`).join('') + nice(0, top, W < 500 ? 4 : 8).map((v, i) => `<text x="${X(v)}" y="${H - 6}" text-anchor="${i ? 'middle' : 'start'}">${v}${i ? '' : ' m'}</text>`).join('') +
+    fs.map(f => { let d = ''; for (let q = 0; q <= 150; q++) { const v = top * q / 150; d += (q ? 'L' : 'M') + X(v).toFixed(1) + ' ' + Y(share(f[key].abs, v)).toFixed(1); } return `<path d="${d}" fill="none" stroke="var(--f${used[f.k].color})" stroke-width="2" ${used[f.k].traced ? 'stroke-dasharray="5 4"' : ''}/>`; }).join('') + `<line class="x" y1="${t}" y2="${H - b}" stroke="var(--ink)" visibility="hidden"/></svg><div class="tip" hidden></div>`;
+  const line = el.querySelector('.x'), box = el.querySelector('.tip');
+  el.onpointermove = el.onpointerdown = e => { const x = Math.max(l, Math.min(W - rt, e.clientX - el.getBoundingClientRect().left)), v = (x - l) / (W - l - rt) * top; line.setAttribute('x1', x); line.setAttribute('x2', x); line.setAttribute('visibility', 'visible'); box.innerHTML = `Within ${v.toFixed(1)} m<br>` + fs.map(f => row(used[f.k], pct(share(f[key].abs, v)))).join(''); box.hidden = false; box.style.left = Math.max(0, x > W / 2 ? x - box.offsetWidth - 10 : x + 10) + 'px'; };
+  el.onpointerleave = () => { line.setAttribute('visibility', 'hidden'); box.hidden = true; };
 }
 
 /* ---------- downloads and snapping ---------- */
@@ -253,8 +395,14 @@ function save(name, type, text) { const a = document.createElement('a'); a.href 
 const gpx = (route, name) => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="True route finder" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${name}</name><trkseg>\n` + route.map(p => `<trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}">${Number.isFinite(p.ele) ? `<ele>${p.ele.toFixed(1)}</ele>` : ''}</trkpt>`).join('\n') + '\n</trkseg></trk>\n</gpx>\n';
 $('dlgpx').onclick = () => save('estimated-route.gpx', 'application/gpx+xml', gpx(res.route, 'Estimated route'));
 $('dlsnap').onclick = () => save('snapped-route.gpx', 'application/gpx+xml', gpx(snapped.route, 'Snapped route'));
+const quote = s => { s = String(s); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+$('dlstats').onclick = () => {
+  clearTimeout(later); drawAccuracy(); // in case the graphs moved a moment ago
+  const f = v => Number.isFinite(v) ? v.toFixed(2) : '', [a, b] = view0();
+  save('accuracy-statistics.csv', 'text/csv', '\ufeff' + [['file', 'from_m', 'to_m', 'compared_with', 'metres_compared', 'sideways_rms_m', 'sideways_50pct_m', 'sideways_95pct_m', 'sideways_worst_m', 'north_south_rms_m', 'east_west_rms_m', 'offset_east_m', 'offset_north_m', 'elevation_rms_m', 'elevation_50pct_m', 'elevation_95pct_m', 'height_offset_m', 'height_offset_range_m', 'error_changes_over_m', 'own_error_m'].join(',')].concat(acc.files.map(x => { const s = x.side || {}, u = x.up || {}; return [quote(used[x.k].name), f(a), f(b), fair() ? 'route from the other files' : 'final route', f(s.metres), f(s.rms), f(s.p50), f(s.p95), f(s.max), f(x.n && x.n.rms), f(x.e && x.e.rms), f(x.avg && x.avg[0]), f(x.avg && x.avg[1]), f(u.rms), f(u.p50), f(u.p95), f(u.avg), f(u.range), f(s.drift), f(res.sigma[x.k])].join(','); })).join('\n'));
+};
 $('dlcsv').onclick = () => {
-  const q = s => { s = String(s); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }, f = (v, d = 1) => Number.isFinite(v) ? v.toFixed(d) : '';
+  const q = quote, f = (v, d = 1) => Number.isFinite(v) ? v.toFixed(d) : '';
   const head = ['distance_m', 'lat', 'lon', 'elevation_m', 'sideways_accuracy_m', 'elevation_accuracy_m', ...used.flatMap(u => [q(u.name + ' sideways difference (m, right is positive)'), q(u.name + ' elevation difference (m)')])];
   save('route-differences.csv', 'text/csv', '\ufeff' + [head.join(',')].concat(res.route.map((p, i) => [f(res.s[i]), f(p.lat, 7), f(p.lon, 7), f(p.ele), f(res.conf[i]), res.vert && res.vert.count > 1 ? f(res.vert.conf[i]) : '', ...used.flatMap((_, k) => [res.ok[k][i] ? f(res.off[k][i]) : '', res.vert ? f(res.vert.off[k][i]) : ''])].join(','))).join('\n'));
 };
@@ -288,7 +436,7 @@ addEventListener('dragenter', e => { if (isFile(e)) { depth++; $('drop').hidden 
 addEventListener('dragleave', e => { if (isFile(e) && --depth <= 0) { depth = 0; $('drop').hidden = true; } });
 addEventListener('dragover', e => { if (isFile(e)) e.preventDefault(); });
 addEventListener('drop', e => { if (!isFile(e)) return; e.preventDefault(); depth = 0; $('drop').hidden = true; addFiles([...e.dataTransfer.files]); });
-let lastW = 0; const sized = new ResizeObserver(() => { const w = $('charts').clientWidth; if (w !== lastW) { lastW = w; if (map) map.invalidateSize(); drawCharts(); } }); sized.observe($('charts'));
+let lastW = 0; const sized = new ResizeObserver(() => { const w = $('charts').clientWidth; if (w !== lastW) { lastW = w; if (map) map.invalidateSize(); drawCharts(); drawAccuracy(); } }); sized.observe($('charts'));
 
 /* ---------- views: introduction, results, about ---------- */
 const at = () => location.hash.slice(1);

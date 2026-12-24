@@ -72,12 +72,19 @@
   </section>
 
   <section id="charts">
+    <h2>Look closer</h2>
+    <p class="sub" id="zoomhelp"></p>
+    <div class="zoombar"><span id="range" aria-live="polite"></span>
+      <button class="chip" id="zout" aria-label="Zoom out">−</button><button class="chip" id="zin" aria-label="Zoom in">+</button>
+      <button class="chip" id="zleft" aria-label="Move towards the start">‹</button><button class="chip" id="zright" aria-label="Move towards the finish">›</button>
+      <button class="chip" id="zmap">Show on map</button><button class="chip" id="zall">Whole route</button></div>
+    <div id="strip" aria-hidden="true"></div>
     <h2>Sideways difference</h2>
     <p class="sub">Metres left or right of the estimated route, facing the direction of travel. The grey band is the likely error of the estimate itself.</p>
-    <div class="chart" id="c1"></div>
+    <div class="chart zoom" id="c1"></div>
     <h2>Elevation</h2>
-    <p class="sub" id="elesub">Each file's elevation, the estimate in bold, and its likely error in grey.</p>
-    <div class="chart" id="c2"></div>
+    <p class="sub" id="elesub"></p>
+    <div class="chart zoom" id="c2"></div>
   </section>
 
   </div>
@@ -95,6 +102,39 @@
     </div>
   </section>
 
+  <section id="accuracy">
+    <div class="head"><h2>Accuracy analysis</h2><fieldset class="seg"><legend>Compare each file with</legend>
+      <label><input type="radio" name="basis" value="fair" checked>Route from the other files</label>
+      <label><input type="radio" name="basis" value="full">Final route</label></fieldset></div>
+    <p class="sub" id="basisnote"></p>
+    <p id="where"></p>
+    <ul id="findings"></ul>
+    <div id="mute" class="mapbar" role="group" aria-label="Files shown in the graphs below"></div>
+    <div class="plots">
+      <figure class="scope"><figcaption><b>Which way each file is off</b><span>The centre is the route. Dots are places along it, crosses are each file’s average offset, and outlines hold about 95% of its error.</span></figcaption>
+        <div class="chart" id="target"></div><p id="targetnote"></p></figure>
+      <figure class="scope"><figcaption><b>Elevation</b><span>Metres above or below the route. The tick is the average, the thick bar holds the middle half of places and the thin line 95%.</span></figcaption>
+        <div class="chart" id="gauge"></div></figure>
+    </div>
+    <div class="head dist"><h3>How often each file is how close</h3><fieldset class="seg"><legend>Error shown</legend>
+      <label><input type="radio" name="dist" value="side" checked>Sideways</label><label><input type="radio" name="dist" value="up">Elevation</label></fieldset></div>
+    <p class="sub">The higher and further left a line runs, the better. Read across from 95% to see the distance a file stays within almost everywhere.</p>
+    <div class="chart" id="cdf"></div>
+    <h3>Statistics for each file</h3>
+    <div class="scroll"><table id="stats"></table></div>
+    <details class="more"><summary>What these numbers mean</summary><dl class="defs">
+      <div><dt>RMS</dt><dd>Root mean square, the usual single figure for GPS error. It squares each difference, averages them and takes the root, so bad stretches count for more.</dd></div>
+      <div><dt>50% and 95% within</dt><dd>Half of the places along the route are closer than the first figure, and 95% are closer than the second.</dd></div>
+      <div><dt>North/south and east/west</dt><dd>Only error across the path can be seen, so a stretch heading north shows east/west error and nothing else. These figures are worked out by least squares from how the error changes as the route turns. A dash means the route hardly ever faces the right way.</dd></div>
+      <div><dt>Average offset</dt><dd>A steady shift in one direction, with the range it probably lies in. If the range is larger than the offset, it may be chance.</dd></div>
+      <div><dt>Error changes over</dt><dd>How far you travel before the error stops resembling what it was. GPS error drifts slowly, so nearby points are not independent checks.</dd></div>
+      <div><dt>Own error</dt><dd>An estimate of this file’s typical error by itself, for the whole route, with the other files’ error taken out. With two files the error can only be split evenly between them.</dd></div>
+    </dl></details>
+    <h3>How far apart each two files are</h3>
+    <p class="sub">Typical (RMS) sideways distance in metres. Low numbers point to files that back each other up.</p>
+    <div class="scroll"><table id="pairs"></table></div>
+  </section>
+
   <section id="compare">
     <h2>File comparison</h2>
     <div class="scroll"><table id="table"></table></div>
@@ -106,6 +146,7 @@
     <div class="acts">
       <button id="dlgpx" class="btn main">Estimated route (GPX)</button>
       <button id="dlcsv" class="btn">Differences (CSV)</button>
+      <button id="dlstats" class="btn">Statistics (CSV)</button>
       <button id="snap" class="btn">Suggest a snap to paths</button>
     </div>
     <p class="sub" id="snapnote">Snapping is optional and never changes the estimate. It sends the area your route covers to OpenStreetMap’s lookup service.</p>
@@ -151,6 +192,7 @@
     <div><dt>Biggest differences</dt><dd>The stretches where your files disagree most, which file is the odd one out, and how good the estimate is there.</dd></div>
     <div><dt>Map colours</dt><dd>The route has no colour where the files are within 12 m of each other. It turns redder as they move apart, up to 25 m, and the lines separate. Dotted grey lines are stretches that were ignored. Gaps are drawn wider than life when zoomed out.</dd></div>
     <div><dt>Say in the route</dt><dd>How much each file influenced the result. Traced files show “none”, because a line drawn on a map is not a GPS measurement.</dd></div>
+    <div><dt>Accuracy analysis</dt><dd>Each file is compared with a route made from the other files only. A file that helped to make the route looks better against it than it really is. The analysis follows the part of the route you have zoomed to in the graphs.</dd></div>
     <div><dt>Height offset</dt><dd>How far above or below the combined height a file reads overall.</dd></div>
   </dl>
 
@@ -169,6 +211,7 @@
 <div id="drop" hidden>Drop GPX files to add them</div>
 <script src="vendor/leaflet.js"></script>
 <script src="engine.js"></script>
+<script src="stats.js"></script>
 <script src="snap.js"></script>
 <script src="example.js"></script>
 <script src="app.js"></script>
