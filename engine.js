@@ -321,6 +321,12 @@ function analyse(tracks, progress = () => {}) {
   // Where each file runs relative to the route, for drawing. Not a number where the file is absent.
   // Ignored stretches keep their position here but have ok = 0.
   const shift = M.map(m => ({ dx: Float64Array.from(m.x, (v, i) => m.here[i] ? v - X[i][0] : NaN), dy: Float64Array.from(m.y, (v, i) => m.here[i] ? v - X[i][1] : NaN) }));
+  // The same estimate made without file k, relative to the route. Not a number where no other file is present.
+  const rest = M.map((_, k) => {
+    const dx = new Float64Array(n).fill(NaN), dy = new Float64Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) { let w = 0, x = 0, y = 0; for (let q = 0; q < K; q++) if (q !== k && W[q][i]) { w += W[q][i]; x += W[q][i] * shift[q].dx[i]; y += W[q][i] * shift[q].dy[i]; } if (w) { dx[i] = x / w; dy[i] = y / w; } }
+    return { dx, dy };
+  });
   // Widest distance between any two files at each point.
   const apart = new Float64Array(n);
   for (let i = 0; i < n; i++) for (let a = 0; a < K; a++) for (let b = a + 1; b < K; b++) if (M[a].ok[i] && M[b].ok[i]) { const v = Math.hypot(shift[a].dx[i] - shift[b].dx[i], shift[a].dy[i] - shift[b].dy[i]); if (v > apart[i]) apart[i] = v; }
@@ -353,7 +359,7 @@ function analyse(tracks, progress = () => {}) {
   });
   return {
     h, s, X, raw, off, ok: M.map(m => m.ok), spread, conf, count, files, sigma: Array.from(sigma),
-    vote, vert, shift, apart, proj: { lat: proj.inv([0, 0]).lat, lon: proj.inv([0, 0]).lon, y: 1 / R / RAD, x: 1 / R / RAD / Math.cos(proj.inv([0, 0]).lat * RAD) }, route: X.map((p, i) => ({ ...proj.inv(p), ele: vert ? vert.z[i] : NaN })), length: s[n - 1]
+    vote, vert, shift, rest, apart, proj: { lat: proj.inv([0, 0]).lat, lon: proj.inv([0, 0]).lon, y: 1 / R / RAD, x: 1 / R / RAD / Math.cos(proj.inv([0, 0]).lat * RAD) }, route: X.map((p, i) => ({ ...proj.inv(p), ele: vert ? vert.z[i] : NaN })), length: s[n - 1]
   };
 }
 
@@ -375,6 +381,8 @@ function elevation(M, vote, n, h, span, all) {
     if (ks.length < 3) { const m = median(ks.map(k => sig[k])); for (const k of ks) sig[k] = m; }
   }
   const off = M.map((m, k) => { const o = new Float64Array(n).fill(NaN); if (has[k]) for (let i = 0; i < n; i++) if (use(k, i)) o[i] = m.z[i] - z[i]; return o; });
+  // What the other files say at each point, relative to the estimate.
+  const rest = off.map((_, k) => { const o = new Float64Array(n).fill(NaN); if (has[k]) for (let i = 0; i < n; i++) if (use(k, i)) { let w = 0, v = 0; for (const q of ks) if (q !== k && use(q, i)) { w += sig[q] ** -2; v += sig[q] ** -2 * off[q][i]; } if (w) o[i] = v / w; } return o; });
   // Overall height error: spread of the constant offsets, steadied by a 5 m prior worth four files.
   const bv = (4 * 25 + ks.reduce((a, k) => a + bias[k] ** 2, 0)) / (4 + ks.length - 1) / ks.length;
   const spread = new Float64Array(n), chi = new Float64Array(n), conf = new Float64Array(n), cnt = new Uint8Array(n);
@@ -387,7 +395,7 @@ function elevation(M, vote, n, h, span, all) {
     if (!vote[k]) { const own2 = []; for (let i = 0; i < n; i++) if (use(k, i)) own2.push(off[k][i]); bias[k] = median(own2); }
     return { bias: bias[k], typical: median(a), shape: median(d), worst, at, climb: climb(own) };
   });
-  return { z, off, conf, spread, files, count: ks.length, climb: climb(z) };
+  return { z, off, rest, conf, spread, files, count: ks.length, climb: climb(z) };
 }
 
 // Stretches where the files disagree by at least `limit` metres, or where a file leaves the route.
