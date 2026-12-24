@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>True route finder</title>
+<meta name="description" content="Compare GPX recordings of one route, estimate the true line, and see where the files disagree.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ffc533'/%3E%3Cpath d='M6 25C10 8 19 26 26 7' fill='none' stroke='%23141414' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>True route finder</h1>
+  <div class="acts">
+    <label class="btn main" for="pick">Add GPX files</label>
+    <input id="pick" type="file" multiple accept=".gpx,.tcx,application/gpx+xml,text/xml,application/xml,application/octet-stream">
+    <button id="clear" class="btn">Clear all</button>
+    <button id="example" class="btn">Load example</button>
+  </div>
+</header>
+<p id="note" role="status" hidden></p>
+
+<main>
+  <section id="answer" aria-live="polite"></section>
+
+  <div id="left">
+  <section id="mapwrap">
+    <div id="map"></div>
+    <div class="mapbar">
+      <label><input type="checkbox" id="base" checked> Map background</label>
+      <label><input type="checkbox" id="showfiles" checked> Files</label>
+      <label><input type="checkbox" id="showband" checked> Confidence colours</label>
+      <button id="fit" class="btn small">Whole route</button>
+    </div>
+    <div id="key"></div>
+  </section>
+
+  <section id="charts">
+    <h2>Sideways difference along the route</h2>
+    <p class="sub">Metres left or right of the estimated route, facing the direction of travel. The grey band is the likely error of the estimate itself.</p>
+    <div class="chart" id="c1"></div>
+    <h2>Elevation along the route</h2>
+    <p class="sub" id="elesub">Each file's elevation, the estimate in bold, and its likely error in grey.</p>
+    <div class="chart" id="c2"></div>
+  </section>
+
+  </div>
+  <section id="side">
+    <h2>Overlap check</h2>
+    <p id="overlapsum"></p>
+    <div id="files"></div>
+    <h2>Where the files disagree most</h2>
+    <label class="slide" for="limit">Highlight differences over <output id="limitv">15</output> m
+      <input type="range" id="limit" min="3" max="50" value="15"></label>
+    <ol id="spots"></ol>
+    <button id="more" class="btn small" hidden>Show all</button>
+  </section>
+
+  <section id="compare">
+    <h2>File comparison</h2>
+    <div class="scroll"><table id="table"></table></div>
+    <p class="sub">“Say in the route” is how much each file counted, on average, where it was present. Files that agree with the others count for more.</p>
+  </section>
+
+  <section id="export">
+    <h2>Take it away</h2>
+    <div class="acts">
+      <button id="dlgpx" class="btn main">Download estimated route (GPX)</button>
+      <button id="dlcsv" class="btn">Download differences (CSV)</button>
+      <button id="snap" class="btn">Suggest a snap to mapped paths</button>
+    </div>
+    <p class="sub" id="snapnote">Snapping is optional and never changes the estimate. It sends the area your route covers to OpenStreetMap’s lookup service.</p>
+    <div class="acts" id="snapacts" hidden>
+      <button id="dlsnap" class="btn">Download snapped route (GPX)</button>
+      <button id="unsnap" class="btn">Remove suggestion</button>
+    </div>
+  </section>
+
+  <section id="help">
+    <h2>How to read the results</h2>
+    <p>Your files are read in this browser and are not uploaded. The map background loads tiles from OpenStreetMap, which can see the area you are viewing. Turn it off above to avoid that.</p>
+    <details><summary>How the route is estimated</summary>
+      <p>Files are lined up in order along the route, so crossings and out-and-back sections stay separate. A weighted least squares fit then finds the line closest to all of them, with a small smoothing term. With three or more recordings, files that agree with the rest count for more, and a file’s bad stretches count for less. The fit is repeated until the line settles.</p>
+      <p>With only two recordings the line runs midway between them, because nothing in the data says which one is right.</p></details>
+    <details><summary>What the accuracy figures can and cannot tell you</summary>
+      <p>They come from how well the files agree. An error shared by every file, such as a cliff reflecting signals the same way for two watches on one trip, cannot be seen. Recordings from different days are better evidence than two devices on one day.</p>
+      <p>Elevation has two parts: a constant offset for each file, and the shape of the climb. The shape is usually much better than the absolute height.</p></details>
+    <details><summary>Files traced on a map</summary>
+      <p>A traced file is not a GPS measurement, so it is compared with the route but does not influence it. Files with no timestamps are assumed to be traced. You can change that for each file.</p></details>
+    <details><summary>Getting GPX files out of other apps</summary>
+      <p>Strava: open your activity on the website, then the “…” menu, then Export GPX. Garmin Connect: open the activity on the website, then the gear menu, then Export to GPX. Komoot: open your tour on the website, then download the GPX file. TCX files also work. FIT files do not yet.</p></details>
+  </section>
+</main>
+<div id="drop" hidden>Drop GPX files to add them</div>
+<script src="vendor/leaflet.js"></script>
+<script src="engine.js"></script>
+<script src="snap.js"></script>
+<script src="example.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

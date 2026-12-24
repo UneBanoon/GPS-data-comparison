@@ -1,0 +1,5 @@
+# This repository is public: keep real recordings out of it.
+*.gpx
+*.tcx
+*.fit
+node_modules/

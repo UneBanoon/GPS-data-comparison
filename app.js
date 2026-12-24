@@ -1,0 +1,232 @@
+const $ = id => document.getElementById(id);
+const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const m = v => !Number.isFinite(v) ? '–' : v < 10 ? v.toFixed(1) : Math.round(v).toString();
+const km = v => (v / 1000).toFixed(2) + ' km';
+const pct = v => Math.round(v * 100) + '%';
+const sign = v => (v > 0 ? '+' : v < 0 ? '−' : '') + m(Math.abs(v));
+const MAPCOL = ['#257de0', '#f47230', '#00a888', '#d28e05', '#e24d8b', '#008a17', '#6a4ce2', '#ec4647', '#777777'];
+
+const snapText = $('snapnote').textContent;
+let files = [], nextId = 0, check = null, res = null, used = [], spots = [], allSpots = false, isExample = false, snapped = null, run = 0;
+
+/* ---------- reading files ---------- */
+function parse(text, name) {
+  const doc = new DOMParser().parseFromString(text, 'text/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('is not a readable GPX file');
+  const all = (n, el = doc) => [...el.getElementsByTagNameNS('*', n)], first = (el, n) => { const x = el.getElementsByTagNameNS('*', n)[0]; return x ? x.textContent.trim() : ''; };
+  const pts = [], num = s => s === '' ? NaN : Number(s);
+  const add = (lat, lon, ele, t, start) => { if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0)) pts.push({ lat, lon, ele, t: t ? Date.parse(t) : NaN, start }); };
+  const segs = all('trkseg'), lines = segs.length ? segs.map(s => all('trkpt', s)) : [all('rtept')];
+  for (const l of lines) l.forEach((p, i) => add(parseFloat(p.getAttribute('lat')), parseFloat(p.getAttribute('lon')), num(first(p, 'ele')), first(p, 'time'), i === 0));
+  if (!pts.length) for (const tr of all('Track')) all('Trackpoint', tr).forEach((p, i) => add(parseFloat(first(p, 'LatitudeDegrees')), parseFloat(first(p, 'LongitudeDegrees')), num(first(p, 'AltitudeMeters')), first(p, 'Time'), i === 0));
+  if (pts.length < 2) throw new Error('has no track points in it');
+  // A recording break is a new segment, or a long silence, that also moved the position.
+  const dist = (a, b) => Math.hypot((a.lat - b.lat) * 111195, (a.lon - b.lon) * 111195 * Math.cos(a.lat * Math.PI / 180));
+  for (let i = 1; i < pts.length; i++) { const d = dist(pts[i - 1], pts[i]); pts[i].gap = (pts[i].start && d > 30) || (pts[i].t - pts[i - 1].t > 60000 && d > 150); }
+  if (pts.every(p => !p.ele)) pts.forEach(p => { p.ele = NaN; });
+  const root = doc.documentElement, timed = pts.filter(p => Number.isFinite(p.t)).length > pts.length / 2;
+  const creator = all('Creator')[0];
+  return { name: name.replace(/\.(gpx|tcx)$/i, ''), device: root.getAttribute('creator') || (creator ? first(creator, 'Name') : ''), pts, traced: !timed };
+}
+
+async function addFiles(list) {
+  const bad = []; if (isExample) { files = []; isExample = false; }
+  for (const f of list) {
+    try {
+      if (/\.fit$/i.test(f.name)) throw new Error('is a FIT file. Export it as GPX instead');
+      if (f.size > 60e6) throw new Error('is over 60 MB');
+      const t = parse(await f.text(), f.name);
+      if (files.some(o => o.pts.length === t.pts.length && o.pts[0].lat === t.pts[0].lat && o.pts.at(-1).lon === t.pts.at(-1).lon)) throw new Error('is already loaded, so it was skipped');
+      push(t);
+    } catch (e) { bad.push(`${f.name} ${e.message}.`); }
+  }
+  note(bad.join('\n')); refresh(true);
+}
+function push(t) { const taken = new Set(files.map(f => f.color)); let c = 0; while (c < 8 && taken.has(c)) c++; files.push({ ...t, id: nextId++, color: c, on: null }); }
+function note(s) { $('note').textContent = s; $('note').hidden = !s; }
+
+/* ---------- running the engine off the main thread ---------- */
+let worker = null, jobs = new Map(), jobId = 0;
+function job(data, onmsg) {
+  if (!worker) { worker = new Worker('engine.js'); worker.onmessage = e => { const j = jobs.get(e.data.id); if (!j) return; if (e.data.msg) return j.onmsg && j.onmsg(e.data.msg); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data.result); }; worker.onerror = () => { for (const j of jobs.values()) j.no(new Error('The calculation stopped unexpectedly.')); jobs.clear(); worker = null; }; }
+  return new Promise((ok, no) => { const id = ++jobId; jobs.set(id, { ok, no, onmsg }); worker.postMessage({ id, ...data }); });
+}
+const slim = f => ({ name: f.name, traced: f.traced, pts: f.pts });
+
+async function refresh(refit) {
+  const mine = ++run; snapped = null; res = null; $('snapacts').hidden = true; $('snapnote').textContent = snapText;
+  document.body.classList.toggle('empty', files.length < 2); $('clear').disabled = !files.length;
+  if (!files.length) { check = null; drawFiles(); clearMap(); $('answer').innerHTML = '<p class="lead">Add two or more GPX files of the same route to see where they agree, where they don’t, and the most likely true line.</p>'; $('spots').innerHTML = ''; return; }
+  $('answer').innerHTML = '<p class="lead" id="busy">Checking that the files overlap</p>';
+  try {
+    check = await job({ check: true, tracks: files.map(slim) }); if (mine !== run) return;
+    files.forEach((f, i) => { f.fits = check.group[i] === check.main && files.length > 1 && check.best[i] >= .5; });
+    used = files.filter(f => f.on === null ? f.fits : f.on); drawFiles();
+    if (used.length < 2) {
+      document.body.classList.add('empty'); clearMap(); $('spots').innerHTML = '';
+      $('answer').innerHTML = `<p class="lead">${files.length < 2 ? 'One file loaded. Add at least one more recording of the same route.' : 'These files don’t overlap enough to estimate a route.'}</p>${files.length > 1 ? '<p>Two files need to share at least half of the shorter one’s length, within 40 m. You can still switch files on by hand below.</p>' : ''}`;
+      return;
+    }
+    const r = await job({ tracks: used.map(slim) }, t => { if (mine === run && $('busy')) $('busy').textContent = t; }); if (mine !== run) return;
+    document.body.classList.remove('empty'); res = r; allSpots = false; drawAll(refit);
+  } catch (e) { if (mine === run) $('answer').innerHTML = `<p class="lead">${esc(e.message)}</p>`; }
+}
+
+/* ---------- panels ---------- */
+const med = a => { const s = Float64Array.from(a).sort(); return s[s.length >> 1]; };
+function drawFiles() {
+  const g = files.length - (check ? files.filter(f => f.fits).length : 0);
+  $('overlapsum').textContent = !files.length ? 'No files yet.' : files.length < 2 ? 'Needs at least two files.' : g === 0 ? `All ${files.length} files cover the same route.` : `${files.length - g} of ${files.length} files cover the same route. The rest are left out.`;
+  $('files').innerHTML = files.map((f, i) => {
+    const on = used.includes(f), o = check && files.length > 1 ? check.best[i] : null, d = f.pts.find(p => Number.isFinite(p.t));
+    const r = res && used.includes(f) ? res.files[used.indexOf(f)] : null;
+    return `<div class="file ${on ? '' : 'out'}"><span class="sw" style="background:var(--f${f.color})"></span><b>${esc(f.name)}</b><span>${o === null ? '' : pct(o) + ' overlap'}</span>
+    ${o === null ? '' : `<span class="bar"><i style="width:${o * 100}%"></i></span>`}
+    <span class="meta">${[check ? km(check.len[i]) : '', d ? new Date(d.t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'no dates', f.device ? esc(f.device) : ''].filter(Boolean).join(' · ')}${r && r.flip ? ' · recorded in the other direction' : ''}</span>
+    <span class="ctl"><label><input type="checkbox" id="on${f.id}" data-on="${f.id}" ${on ? 'checked' : ''}> Use</label><select id="ty${f.id}" data-type="${f.id}" aria-label="Type of file for ${esc(f.name)}"><option value="gps" ${f.traced ? '' : 'selected'}>GPS recording</option><option value="traced" ${f.traced ? 'selected' : ''}>Traced on a map</option></select><button class="rm" data-rm="${f.id}">Remove</button></span></div>`;
+  }).join('');
+}
+
+function drawAll(refit) {
+  drawFiles(); drawAnswer(); drawTable(); drawSpots(); drawMap(refit); drawCharts();
+}
+function drawAnswer() {
+  const r = res, xy = med(r.conf), z = r.vert && med(r.vert.conf), gps = r.vote.filter(Boolean).length, lim = +$('limit').value;
+  let over = 0; for (const v of r.spread) if (v >= lim) over++; over /= r.spread.length;
+  const warn = [];
+  if (gps === 2) warn.push('With two recordings the route is simply the line between them. A third would show which one to trust.');
+  if (used.filter(f => !f.traced).length < 2) warn.push('Fewer than two of these are GPS recordings, so traced files are being counted as if they were.');
+  const span = f => { const t = f.pts.map(p => p.t).filter(Number.isFinite); return t.length ? [t[0], t.at(-1)] : null; }, rec = used.filter((_, k) => r.vote[k]).map(span).filter(Boolean);
+  if (rec.length > 1 && rec.every(a => a[0] < rec[0][1] && a[1] > rec[0][0])) warn.push('All of these were recorded on the same trip, so they may share errors that this comparison cannot see. The true accuracy could be worse than shown.');
+  if (r.vert && r.vert.count === 1) warn.push('Only one file has elevation, so its accuracy cannot be checked.');
+  $('answer').innerHTML = `<p class="lead">The files ${over < .02 ? `agree within ${lim} m almost everywhere` : `differ by more than ${lim} m on ${pct(over)} of the route`}, and the estimated line is probably within ${m(xy)} m of the truth for most of it.</p>
+  <dl><div><dt>Sideways accuracy</dt><dd>±${m(xy)} m<small>±${m(Math.max(...r.conf))} m at worst</small></dd></div>
+  <div><dt>Elevation accuracy</dt><dd>${z && r.vert.count > 1 ? '±' + m(z) + ' m' : 'Unknown'}<small>${r.vert ? r.vert.count > 1 ? '±' + m(Math.max(...r.vert.conf)) + ' m at worst' : 'needs two files' : 'no elevation in these files'}</small></dd></div>
+  <div><dt>Distance</dt><dd>${km(r.length)}<small>files say ${rng(r.files.filter((f, k) => f.cover > .9).map(f => f.len / 1000), 2)} km</small></dd></div>
+  ${r.vert ? `<div><dt>Climb</dt><dd>${Math.round(r.vert.climb)} m<small>files say ${rng(r.files.filter(f => f.z && f.cover > .9).map(f => f.z.climb), 0)} m</small></dd></div>` : ''}</dl>
+  ${isExample ? '<p class="sub" style="margin:12px 0 0">This is a simulated example. Add your own files to replace it.</p>' : ''}${warn.map(w => `<p class="warn">${w}</p>`).join('')}`;
+}
+function rng(a, d) { if (!a.length) return '–'; const x = Math.min(...a).toFixed(d), y = Math.max(...a).toFixed(d); return x === y ? x : `${x} to ${y}`; }
+
+function drawTable() {
+  const r = res;
+  $('table').innerHTML = `<thead><tr><th>File</th><th>Typical sideways<br>difference</th><th>95% of points<br>within</th><th>Worst</th><th>Height<br>offset</th><th>Climb</th><th>Distance</th><th>Route<br>covered</th><th>Say in<br>the route</th></tr></thead><tbody>` +
+    used.map((f, k) => [f, r.files[k], k]).sort((a, b) => a[1].typical - b[1].typical).map(([f, x, k]) => `<tr><td><i style="background:var(--f${f.color})"></i>${esc(f.name)}</td><td>${m(x.typical)} m</td><td>${m(x.p95)} m</td><td>${m(x.worst)} m</td><td>${x.z ? sign(x.z.bias) + ' m' : '–'}</td><td>${x.z ? Math.round(x.z.climb) + ' m' : '–'}</td><td>${km(x.len)}</td><td>${pct(x.cover)}</td><td>${r.vote[k] ? pct(x.share) : 'none'}</td></tr>`).join('') +
+    `<tr class="est"><td>Estimated route</td><td></td><td></td><td></td><td></td><td>${r.vert ? Math.round(r.vert.climb) + ' m' : '–'}</td><td>${km(r.length)}</td><td></td><td></td></tr></tbody>`;
+}
+
+function drawSpots() {
+  const lim = +$('limit').value; $('limitv').textContent = lim; spots = findSpots(res, lim);
+  const nm = k => esc(used[k].name), show = allSpots ? spots : spots.slice(0, 8);
+  const say = s => { const [a, b] = s.who;
+    if (s.kind === 'left') return `${nm(a.k)} left the route here or has a gap in its recording. It is ignored for this stretch.`;
+    if (s.kind === 'missing') return `${nm(a.k)} does not cover this end of the route.`;
+    if (s.kind === 'traced') return `${nm(a.k)} was drawn this far from the estimated route.`;
+    if (s.who.length === 2) return `${nm(a.k)} and ${nm(b.k)} disagree. Nothing here says which is right.`;
+    return a.d > 1.6 * b.d ? `${nm(a.k)} is the odd one out, ${m(a.d)} m from the estimate. Closest is ${nm(s.who.at(-1).k)}.` : `The files are spread out, so the true line is uncertain. Furthest off is ${nm(a.k)}.`; };
+  $('spots').innerHTML = show.map((s, i) => `<li><button data-spot="${i}"><span class="n">${i + 1}</span><span>${km(res.s[s.a])}${res.s[s.b] - res.s[s.a] > 15 ? ' to ' + km(res.s[s.b]) : ''}</span><span class="m">${s.kind === 'missing' ? 'missing' : m(s.size) + ' m'}</span><span class="w">${say(s)}${s.kind === 'spread' ? ` Estimate here: ±${m(res.conf[s.at])} m.` : ''}</span></button></li>`).join('') || `<li class="sub">No stretch differs by more than ${lim} m.</li>`;
+  $('more').hidden = spots.length <= 8; $('more').textContent = allSpots ? 'Show the worst 8' : `Show all ${spots.length}`;
+}
+
+/* ---------- map ---------- */
+let map = null, tiles, layer, dot;
+function initMap() {
+  if (map) return; map = L.map('map', { preferCanvas: true, zoomSnap: .25 }); map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
+  tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, opacity: .6, referrerPolicy: 'strict-origin-when-cross-origin', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' });
+  layer = L.layerGroup().addTo(map); L.control.scale({ imperial: true }).addTo(map);
+  if ($('base').checked) tiles.addTo(map);
+}
+function clearMap() { if (layer) layer.clearLayers(); }
+const confCol = v => v < 5 ? '#141414' : v < 10 ? '#8a5a00' : '#c42f2f';
+function runsOf(n, f) { const o = []; let a = 0; for (let i = 1; i <= n; i++) if (i === n || f(i) !== f(a)) { o.push([a, Math.min(n - 1, i), f(a)]); a = i; } return o; }
+function drawMap(refit) {
+  initMap(); map.invalidateSize(); layer.clearLayers(); dot = null; const R = res.route.map(p => [p.lat, p.lon]);
+  if (refit || !map._loaded) map.fitBounds(L.latLngBounds(R), { padding: [24, 24], animate: false });
+  const show = allSpots ? spots : spots.slice(0, 8);
+  for (const s of show) if (s.kind !== 'missing') L.polyline(R.slice(Math.max(0, s.a - 2), s.b + 3), { color: '#ff5a4f', weight: 24, opacity: .35, interactive: false }).addTo(layer);
+  if ($('showfiles').checked) used.forEach(f => { let seg = []; const lines = [seg]; for (const p of f.pts) { if (p.gap) lines.push(seg = []); seg.push([p.lat, p.lon]); } L.polyline(lines, { color: MAPCOL[f.color], weight: 2, opacity: .9, dashArray: f.traced ? '6 5' : null, smoothFactor: .5 }).bindTooltip(esc(f.name), { sticky: true }).addTo(layer); });
+  L.polyline(R, { color: '#fff', weight: 7, opacity: .95, interactive: false }).addTo(layer);
+  if ($('showband').checked) for (const [a, b, c] of runsOf(R.length, i => confCol(res.conf[i]))) L.polyline(R.slice(a, b + 1), { color: c, weight: 4, interactive: false }).addTo(layer);
+  else L.polyline(R, { color: '#141414', weight: 4, interactive: false }).addTo(layer);
+  if (snapped) L.polyline(snapped.route.map(p => [p.lat, p.lon]), { color: '#a0148c', weight: 3, dashArray: '8 6', interactive: false }).addTo(layer);
+  show.forEach((s, i) => { if (s.kind !== 'missing') L.marker(R[s.at], { icon: L.divIcon({ className: 'pin', html: String(i + 1), iconSize: [27, 27], iconAnchor: [-4, 31] }), keyboard: false }).on('click', () => goSpot(i)).addTo(layer); });
+  $('key').innerHTML = ($('showband').checked ? [['#141414', 'Estimate good to 5 m'], ['#8a5a00', '5 to 10 m'], ['#c42f2f', 'worse than 10 m']] : [['#141414', 'Estimated route']]).concat([['rgba(255,90,79,.45)', 'Files disagree']], snapped ? [['#a0148c', 'Snap suggestion']] : []).map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('');
+}
+function mark(i) {
+  if (!map || !res) return; const p = i === null ? null : res.route[i];
+  if (!p) { if (dot) { dot.remove(); dot = null; } return; }
+  if (!dot) dot = L.circleMarker(p, { radius: 8, color: '#141414', weight: 3, fillColor: '#ffc533', fillOpacity: 1, interactive: false }).addTo(layer); else dot.setLatLng(p);
+}
+function goSpot(i) { const s = spots[i]; if (!s) return; const a = Math.max(0, s.a - 15), b = s.b + 15; map.fitBounds(L.latLngBounds(res.route.slice(a, b).map(p => [p.lat, p.lon])), { padding: [40, 40], maxZoom: 18.5 }); mark(s.at); if (innerWidth <= 940) $('mapwrap').scrollIntoView({ block: 'start' }); }
+
+/* ---------- charts ---------- */
+const nice = (lo, hi, n) => { const w = (hi - lo) / n || 1, p = 10 ** Math.floor(Math.log10(w)), s = [1, 2, 5, 10].map(q => q * p).find(q => q >= w), o = []; for (let v = Math.ceil(lo / s) * s; v <= hi + 1e-9; v += s) o.push(+v.toFixed(6)); return o; };
+function chart(el, H, series, band, lo, hi, fmt, tip) {
+  const W = el.clientWidth; if (W < 80) return; const n = res.s.length, l = 44, rt = 10, t = 8, b = 26, X = i => l + (W - l - rt) * res.s[i] / res.length, Y = v => t + (H - t - b) * (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo), N = Math.min(n, Math.round(W * 1.2)), step = n / N;
+  // Each column shows its most extreme value, so short spikes are not lost.
+  const path = s => { let d = '', pen = false; for (let c = 0; c < N; c++) { const a = Math.floor(c * step), z = Math.max(a + 1, Math.floor((c + 1) * step)); let at = -1; for (let i = a; i < z; i++) if (Number.isFinite(s.v[i]) && (!s.ok || s.ok[i]) && (at < 0 || Math.abs(s.v[i] - (s.mid || 0)) > Math.abs(s.v[at] - (s.mid || 0)))) at = i; if (at < 0) { pen = false; continue; } d += (pen ? 'L' : 'M') + X(at).toFixed(1) + ' ' + Y(s.v[at]).toFixed(1); pen = true; } return d; };
+  let up = '', dn = ''; for (let c = 0; c < N; c++) { const i = Math.min(n - 1, Math.floor(c * step)); up += (c ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(band[i][1]).toFixed(1); dn = 'L' + X(i).toFixed(1) + ' ' + Y(band[i][0]).toFixed(1) + dn; }
+  el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${fmt.label}">` +
+    nice(lo, hi, 4).map(v => `<line x1="${l}" x2="${W - rt}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${l - 6}" y="${Y(v) + 4}" text-anchor="end">${v < 0 ? '−' + -v : v}</text>`).join('') +
+    nice(0, res.length / 1000, W < 500 ? 4 : 8).map(v => `<text x="${l + (W - l - rt) * v * 1000 / res.length}" y="${H - 6}" text-anchor="${v ? 'middle' : 'start'}">${v}${v ? '' : ' km'}</text>`).join('') +
+    `<path d="${up}${dn}Z" fill="var(--dim)" opacity=".28"/>` + series.map(s => `<path d="${path(s)}" fill="none" stroke="${s.c}" stroke-width="${s.w || 1.6}" stroke-linejoin="round" ${s.dash ? 'stroke-dasharray="5 4"' : ''}/>`).join('') +
+    `<line class="x" y1="${t}" y2="${H - b}" stroke="var(--ink)" visibility="hidden"/></svg><div class="tip" hidden></div>`;
+  const line = el.querySelector('.x'), box = el.querySelector('.tip');
+  el.onpointermove = e => { const x = e.clientX - el.getBoundingClientRect().left, d = Math.max(0, Math.min(1, (x - l) / (W - l - rt))) * res.length; let i = Math.min(n - 1, Math.round(d / res.length * (n - 1))); line.setAttribute('x1', X(i)); line.setAttribute('x2', X(i)); line.setAttribute('visibility', 'visible'); box.innerHTML = `${km(res.s[i])}<br>` + tip(i); box.hidden = false; box.style.left = Math.max(0, x > W / 2 ? X(i) - box.offsetWidth - 10 : Math.min(W - box.offsetWidth, X(i) + 10)) + 'px'; mark(i); };
+  el.onpointerleave = () => { line.setAttribute('visibility', 'hidden'); box.hidden = true; mark(null); };
+}
+function drawCharts() {
+  if (!res) return; const r = res, col = f => `var(--f${f.color})`;
+  const top = Math.min(60, Math.max(12, ...r.files.map(f => f.worst), Math.max(...r.conf)) * 1.05);
+  const row = (f, t) => `<i style="background:${col(f)}"></i>${esc(f.name.length > 26 ? f.name.slice(0, 25) + '…' : f.name)}: ${t}<br>`;
+  chart($('c1'), 230, used.map((f, k) => ({ v: r.off[k], ok: r.ok[k], c: col(f), dash: f.traced })), Array.from(r.conf, v => [-v, v]), -top, top, { label: 'Sideways difference of each file from the estimated route' },
+    i => used.map((f, k) => row(f, r.ok[k][i] ? `${m(Math.abs(r.off[k][i]))} m ${r.off[k][i] > 0 ? 'right' : 'left'}` : 'not here')).join('') + `Estimate ±${m(r.conf[i])} m`);
+  const has = !!r.vert; $('c2').hidden = !has; $('elesub').textContent = has ? 'Metres above sea level: each file, the estimate in bold, and its likely error in grey.' : 'None of these files contain elevation.';
+  if (!has) return;
+  const v = r.vert, mid = med(v.z); let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < v.z.length; i++) { lo = Math.min(lo, v.z[i] - v.conf[i]); hi = Math.max(hi, v.z[i] + v.conf[i]); v.off.forEach(o => { if (Number.isFinite(o[i])) { lo = Math.min(lo, v.z[i] + o[i]); hi = Math.max(hi, v.z[i] + o[i]); } }); }
+  const p = Math.max(3, (hi - lo) * .05); lo -= p; hi += p;
+  chart($('c2'), 230, used.map((f, k) => ({ v: v.z.map((z, i) => z + v.off[k][i]), c: col(f), dash: f.traced, mid })).concat({ v: v.z, c: 'var(--ink)', w: 2.6, mid }), Array.from(v.z, (z, i) => [z - v.conf[i], z + v.conf[i]]), lo, hi, { label: 'Elevation of each file and the estimate' },
+    i => used.map((f, k) => Number.isFinite(v.off[k][i]) ? row(f, `${Math.round(v.z[i] + v.off[k][i])} m`) : '').join('') + `Estimate ${Math.round(v.z[i])} m ±${m(v.conf[i])} m`);
+}
+
+/* ---------- downloads and snapping ---------- */
+function save(name, type, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+const gpx = (route, name) => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="True route finder" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${name}</name><trkseg>\n` + route.map(p => `<trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}">${Number.isFinite(p.ele) ? `<ele>${p.ele.toFixed(1)}</ele>` : ''}</trkpt>`).join('\n') + '\n</trkseg></trk>\n</gpx>\n';
+$('dlgpx').onclick = () => save('estimated-route.gpx', 'application/gpx+xml', gpx(res.route, 'Estimated route'));
+$('dlsnap').onclick = () => save('snapped-route.gpx', 'application/gpx+xml', gpx(snapped.route, 'Snapped route'));
+$('dlcsv').onclick = () => {
+  const q = s => { s = String(s); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }, f = (v, d = 1) => Number.isFinite(v) ? v.toFixed(d) : '';
+  const head = ['distance_m', 'lat', 'lon', 'elevation_m', 'sideways_accuracy_m', 'elevation_accuracy_m', ...used.flatMap(u => [q(u.name + ' sideways difference (m, right is positive)'), q(u.name + ' elevation difference (m)')])];
+  save('route-differences.csv', 'text/csv', '\ufeff' + [head.join(',')].concat(res.route.map((p, i) => [f(res.s[i]), f(p.lat, 7), f(p.lon, 7), f(p.ele), f(res.conf[i]), res.vert && res.vert.count > 1 ? f(res.vert.conf[i]) : '', ...used.flatMap((_, k) => [res.ok[k][i] ? f(res.off[k][i]) : '', res.vert ? f(res.vert.off[k][i]) : ''])].join(','))).join('\n'));
+};
+$('snap').onclick = async () => {
+  const mine = run; $('snap').disabled = true; $('snapnote').textContent = 'Looking up mapped paths near the route.';
+  try {
+    const ways = await fetchWays(res.route); if (mine !== run) return;
+    const s = ways.length ? snapRoute(res.route, res.conf, ways, res.h) : null;
+    if (!s || s.share < .05) $('snapnote').textContent = 'No mapped path runs close enough along this route to suggest a snap.';
+    else { snapped = s; $('snapnote').textContent = `Mapped paths match ${pct(s.share)} of the route, on average ${m(s.moved)} m from the estimate. The suggestion is the dashed purple line. The rest is left as estimated. Mapped paths can be wrong too, so check it before relying on it.`; $('snapacts').hidden = false; drawMap(); }
+  } catch (e) { $('snapnote').textContent = e instanceof TypeError ? 'Could not reach the OpenStreetMap lookup service.' : e.message; } finally { $('snap').disabled = false; }
+};
+$('unsnap').onclick = () => { snapped = null; $('snapacts').hidden = true; $('snapnote').textContent = snapText; drawMap(); };
+
+/* ---------- events ---------- */
+$('pick').onchange = e => { const l = [...e.target.files]; e.target.value = ''; if (l.length) addFiles(l); };
+$('clear').onclick = () => { files = []; used = []; isExample = false; note(''); refresh(); };
+$('example').onclick = () => { files = []; exampleFiles().forEach(push); isExample = true; note(''); refresh(true); };
+$('files').onchange = e => { const d = e.target.dataset, f = files.find(x => x.id === +(d.on ?? d.type)); if (!f) return; if ('on' in d) f.on = e.target.checked; else f.traced = e.target.value === 'traced'; refresh(); };
+$('files').onclick = e => { const id = e.target.dataset.rm; if (id !== undefined) { files = files.filter(f => f.id !== +id); if (!files.length) isExample = false; refresh(true); } };
+$('limit').oninput = () => { if (res) { drawSpots(); drawAnswer(); drawMap(); } };
+$('spots').onclick = e => { const b = e.target.closest('[data-spot]'); if (b) goSpot(+b.dataset.spot); };
+$('more').onclick = () => { allSpots = !allSpots; drawSpots(); drawMap(); };
+$('base').onchange = e => { if (map) e.target.checked ? tiles.addTo(map) : tiles.remove(); };
+$('showfiles').onchange = $('showband').onchange = () => res && drawMap();
+$('fit').onclick = () => map.fitBounds(L.latLngBounds(res.route.map(p => [p.lat, p.lon])), { padding: [24, 24] });
+let depth = 0; const isFile = e => [...(e.dataTransfer?.types || [])].includes('Files');
+addEventListener('dragenter', e => { if (isFile(e)) { depth++; $('drop').hidden = false; } });
+addEventListener('dragleave', e => { if (isFile(e) && --depth <= 0) { depth = 0; $('drop').hidden = true; } });
+addEventListener('dragover', e => { if (isFile(e)) e.preventDefault(); });
+addEventListener('drop', e => { if (!isFile(e)) return; e.preventDefault(); depth = 0; $('drop').hidden = true; addFiles([...e.dataTransfer.files]); });
+let lastW = 0; const sized = new ResizeObserver(() => { const w = $('charts').clientWidth; if (w !== lastW) { lastW = w; if (map) map.invalidateSize(); drawCharts(); } }); sized.observe($('charts'));
+$('example').click();

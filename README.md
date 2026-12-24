@@ -1,1 +1,37 @@
 # GPS-data-comparison
+
+A web page that compares several GPX recordings of one route, estimates the true line, and shows where the files disagree. It is plain HTML and JavaScript with no build step, and it runs entirely in the browser.
+
+## What it does
+
+1. **Overlap check.** Files that share at least half of the shorter one's length (within 40 m) are grouped. Files that don't match are left out, and can be switched back on by hand.
+2. **Route estimate.** Files are lined up in order along the route, then a robust weighted least squares fit finds the line closest to all of them. Reversed files, partial files, loops with different start points, detours and recording gaps are handled.
+3. **Accuracy.** Sideways and elevation accuracy are reported separately, for the whole route and at each point.
+4. **Deviations.** The worst stretches are ranked, marked on the map, and say which file is the odd one out.
+5. **Optional snap.** On request it suggests a version snapped to nearby OpenStreetMap paths. The estimate itself never uses map data.
+
+Files traced on a map (assumed when a file has no timestamps) are compared but don't influence the estimate.
+
+## Limits
+
+- Accuracy comes from how well the files agree, so an error shared by every file cannot be seen.
+- With two recordings the estimate is the line between them.
+- FIT files are not supported. Export them as GPX or TCX.
+- Importing from a Strava, Garmin or Komoot link is not supported, because their sign-in needs a server.
+
+## Privacy
+
+Recordings are never uploaded. The map background requests tiles from OpenStreetMap for the area on screen, and the snap button sends the route's bounding box to the Overpass API. This repository is public, so `.gitignore` excludes GPX, TCX and FIT files.
+
+## Running and testing
+
+    python3 -m http.server      # then open http://localhost:8000
+    node --test tests/*.test.js
+
+The tests simulate recordings of a known route and check that the estimate is closer to it than the best single file.
+
+## Publishing
+
+In the repository's Settings, open Pages, choose "Deploy from a branch", then `main` and `/ (root)`.
+
+Leaflet 1.9.4 is included in `vendor/` under its BSD 2-Clause licence.
