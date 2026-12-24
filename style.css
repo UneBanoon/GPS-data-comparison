@@ -128,5 +128,5 @@ h2{font-size:17px}.sub,.warn,#key,.scope figcaption span,.scope p,#findings span
 .plots{grid-template-columns:3fr 2fr;gap:12px;margin-top:0}.scope{--halo:var(--soft);color-scheme:light;background:var(--soft);color:var(--ink);padding:14px;border-radius:10px;figcaption{min-height:0}figcaption span,p{color:var(--dim)}.chart text{fill:var(--dim)}}
 .scroll{overflow:visible}table{font-size:11px}th{font-size:10px}:is(th,td){padding:6px 4px;position:static;max-width:none}:is(td,th):first-child{min-width:96px;font-size:11px}#stats small{font-size:10px}td i{width:8px;height:8px;margin-right:5px}
 .more summary{list-style:none;padding:8px 0;font-size:15px;font-weight:650}.more summary::-webkit-details-marker{display:none}.defs{grid-template-columns:1fr 1fr;gap:8px 24px;font-size:12px}
-:is(h2,h3,.dist,#where,.more summary,:is(h2,h3,.dist)+.sub){break-after:avoid}:is(#mapwrap,.chart,.plots,#findings li,tr,.defs>div,#side li,#answer,.warn,.scroll,#compare){break-inside:avoid}thead{display:table-row-group}}
+:is(h2,h3,.dist,#where,.more summary,:is(h2,h3,.dist)+.sub){break-after:avoid}:is(#mapwrap,.chart,.plots,#findings li,tr,.defs>div,#side li,#answer,.warn,.scroll,#compare){break-inside:avoid}p{break-inside:avoid}#charts{break-before:page}thead{display:table-row-group}}
 @media print{#reportbar{display:none!important}body[data-view=report] main{padding-top:0}}
