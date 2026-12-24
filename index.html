@@ -52,7 +52,9 @@
   <p class="sub">FIT files are not supported yet. Export them as GPX or TCX instead.</p>
 </section>
 
+<div id="reportbar"><button id="print" class="btn main">Print or save as PDF</button><button id="closereport" class="btn">Close report</button><span id="reportnote" role="status"></span></div>
 <main>
+  <section id="reporthead"></section>
   <section id="answer" aria-live="polite"></section>
 
   <div id="left">
@@ -116,13 +118,13 @@
       <figure class="scope"><figcaption><b>Elevation</b><span>Metres above or below the route. The tick is the average, the thick bar holds the middle half of places and the thin line 95%.</span></figcaption>
         <div class="chart" id="gauge"></div></figure>
     </div>
-    <div class="head dist"><h3>How often each file is how close</h3><fieldset class="seg"><legend>Error shown</legend>
+    <div class="head dist"><h3>How often each file is how close<span id="distkind"></span></h3><fieldset class="seg"><legend>Error shown</legend>
       <label><input type="radio" name="dist" value="side" checked>Sideways</label><label><input type="radio" name="dist" value="up">Elevation</label></fieldset></div>
     <p class="sub">The higher and further left a line runs, the better. Read across from 95% to see the distance a file stays within almost everywhere.</p>
     <div class="chart" id="cdf"></div>
     <h3>Statistics for each file</h3>
     <div class="scroll"><table id="stats"></table></div>
-    <details class="more"><summary>What these numbers mean</summary><dl class="defs">
+    <details class="more" id="meaning"><summary>What these numbers mean</summary><dl class="defs">
       <div><dt>RMS</dt><dd>Root mean square, the usual single figure for GPS error. It squares each difference, averages them and takes the root, so bad stretches count for more.</dd></div>
       <div><dt>50% and 95% within</dt><dd>Half of the places along the route are closer than the first figure, and 95% are closer than the second.</dd></div>
       <div><dt>North/south and east/west</dt><dd>Only error across the path can be seen, so a stretch heading north shows east/west error and nothing else. These figures are worked out by least squares from how the error changes as the route turns. A dash means the route hardly ever faces the right way.</dd></div>
@@ -145,6 +147,7 @@
     <h2>Download</h2>
     <div class="acts">
       <button id="dlgpx" class="btn main">Estimated route (GPX)</button>
+      <button data-report class="btn">Print or save as PDF</button>
       <button id="dlcsv" class="btn">Differences (CSV)</button>
       <button id="dlstats" class="btn">Statistics (CSV)</button>
       <button id="snap" class="btn">Suggest a snap to paths</button>
