@@ -40,7 +40,7 @@ async function addFiles(list) {
       push(t);
     } catch (e) { bad.push(`${f.name} ${e.message}.`); }
   }
-  note(bad.join('\n')); refresh(true);
+  note(bad.join('\n')); if (files.length && location.hash) history.pushState(null, '', location.pathname + location.search); refresh(true);
 }
 function push(t) { const taken = new Set(files.map(f => f.color)); let c = 0; while (c < 8 && taken.has(c)) c++; files.push({ ...t, id: nextId++, color: c, on: null }); }
 function note(s) { $('note').textContent = s; $('note').hidden = !s; }
@@ -54,9 +54,10 @@ function job(data, onmsg) {
 const slim = f => ({ name: f.name, traced: f.traced, pts: f.pts });
 
 async function refresh(refit) {
+  view();
   const mine = ++run; snapped = null; res = null; $('snapacts').hidden = true; $('snapnote').textContent = snapText;
-  document.body.classList.toggle('empty', files.length < 2); $('clear').disabled = !files.length;
-  if (!files.length) { check = null; drawFiles(); clearMap(); $('answer').innerHTML = '<p class="lead">Add two or more GPX files of the same route to see where they agree, where they don’t, and the most likely true line.</p>'; $('spots').innerHTML = ''; return; }
+  document.body.classList.toggle('empty', files.length < 2); $('clear').hidden = !files.length;
+  if (!files.length) { check = null; drawFiles(); clearMap(); $('spots').innerHTML = ''; return; }
   $('answer').innerHTML = '<p class="lead" id="busy">Checking that the files overlap</p>';
   try {
     check = await job({ check: true, tracks: files.map(slim) }); if (mine !== run) return;
@@ -77,13 +78,14 @@ const med = a => { const s = Float64Array.from(a).sort(); return s[s.length >> 1
 function drawFiles() {
   const g = files.length - (check ? files.filter(f => f.fits).length : 0);
   $('overlapsum').textContent = !files.length ? 'No files yet.' : files.length < 2 ? 'Needs at least two files.' : g === 0 ? `All ${files.length} files cover the same route.` : `${files.length - g} of ${files.length} files cover the same route. The rest are left out.`;
+  const open = new Set([...document.querySelectorAll('#files details[open]')].map(x => x.dataset.id));
   $('files').innerHTML = files.map((f, i) => {
     const on = used.includes(f), o = check && files.length > 1 ? check.best[i] : null, d = f.pts.find(p => Number.isFinite(p.t));
     const r = res && used.includes(f) ? res.files[used.indexOf(f)] : null;
-    return `<div class="file ${on ? '' : 'out'}"><span class="sw" style="background:var(--f${f.color})"></span><b>${esc(f.name)}</b><span>${o === null ? '' : pct(o) + ' overlap'}</span>
-    ${o === null ? '' : `<span class="bar"><i style="width:${o * 100}%"></i></span>`}
-    <span class="meta">${[check ? km(check.len[i]) : '', d ? new Date(d.t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'no dates', f.device ? esc(f.device) : ''].filter(Boolean).join(' · ')}${r && r.flip ? ' · recorded in the other direction' : ''}</span>
-    <span class="ctl"><label><input type="checkbox" id="on${f.id}" data-on="${f.id}" ${on ? 'checked' : ''}> Use</label><select id="ty${f.id}" data-type="${f.id}" aria-label="Type of file for ${esc(f.name)}"><option value="gps" ${f.traced ? '' : 'selected'}>GPS recording</option><option value="traced" ${f.traced ? 'selected' : ''}>Traced on a map</option></select><button class="rm" data-rm="${f.id}">Remove</button></span></div>`;
+    const meta = [check ? km(check.len[i]) : '', d ? new Date(d.t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '', f.traced ? 'traced on a map' : '', r && r.flip ? 'other direction' : ''].filter(Boolean).join(' · ');
+    return `<div class="file ${on ? '' : 'out'}" style="--c:var(--f${f.color})"><label for="on${f.id}"><input type="checkbox" id="on${f.id}" data-on="${f.id}" ${on ? 'checked' : ''}><span><b>${esc(f.name)}</b><small>${meta}</small></span></label>
+    <span class="ov">${o === null ? '' : `${pct(o)}<small>overlap</small>`}</span>
+    <details data-id="${f.id}" ${open.has(String(f.id)) ? 'open' : ''}><summary aria-label="Options for ${esc(f.name)}"></summary><div>${f.device ? `<small>Recorded with ${esc(f.device)}</small>` : ''}<select id="ty${f.id}" data-type="${f.id}" aria-label="Type of file for ${esc(f.name)}"><option value="gps" ${f.traced ? '' : 'selected'}>GPS recording</option><option value="traced" ${f.traced ? 'selected' : ''}>Traced on a map</option></select><button class="link" data-rm="${f.id}">Remove</button></div></details></div>`;
   }).join('');
 }
 
@@ -150,12 +152,12 @@ function drawMap(refit) {
   else L.polyline(R, { color: '#141414', weight: 4, interactive: false }).addTo(layer);
   if (snapped) L.polyline(snapped.route.map(p => [p.lat, p.lon]), { color: '#a0148c', weight: 3, dashArray: '8 6', interactive: false }).addTo(layer);
   show.forEach((s, i) => { if (s.kind !== 'missing') L.marker(R[s.at], { icon: L.divIcon({ className: 'pin', html: String(i + 1), iconSize: [27, 27], iconAnchor: [-4, 31] }), keyboard: false }).on('click', () => goSpot(i)).addTo(layer); });
-  $('key').innerHTML = ($('showband').checked ? [['#141414', 'Estimate good to 5 m'], ['#8a5a00', '5 to 10 m'], ['#c42f2f', 'worse than 10 m']] : [['#141414', 'Estimated route']]).concat([['rgba(255,90,79,.45)', 'Files disagree']], snapped ? [['#a0148c', 'Snap suggestion']] : []).map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('');
+  $('key').innerHTML = ($('showband').checked ? [['#141414', 'Good to 5 m'], ['#8a5a00', '5 to 10 m'], ['#c42f2f', 'worse than 10 m']] : [['#141414', 'Estimated route']]).concat([['rgba(255,90,79,.45)', 'Files disagree']], snapped ? [['#a0148c', 'Snap suggestion']] : []).map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('');
 }
 function mark(i) {
   if (!map || !res) return; const p = i === null ? null : res.route[i];
   if (!p) { if (dot) { dot.remove(); dot = null; } return; }
-  if (!dot) dot = L.circleMarker(p, { radius: 8, color: '#141414', weight: 3, fillColor: '#ffc533', fillOpacity: 1, interactive: false }).addTo(layer); else dot.setLatLng(p);
+  if (!dot) dot = L.circleMarker(p, { radius: 8, color: '#0c2a25', weight: 3, fillColor: '#d9ff43', fillOpacity: 1, interactive: false }).addTo(layer); else dot.setLatLng(p);
 }
 function goSpot(i) { const s = spots[i]; if (!s) return; const a = Math.max(0, s.a - 15), b = s.b + 15; map.fitBounds(L.latLngBounds(res.route.slice(a, b).map(p => [p.lat, p.lon])), { padding: [40, 40], maxZoom: 18.5 }); mark(s.at); if (innerWidth <= 940) $('mapwrap').scrollIntoView({ block: 'start' }); }
 
@@ -214,7 +216,7 @@ $('unsnap').onclick = () => { snapped = null; $('snapacts').hidden = true; $('sn
 /* ---------- events ---------- */
 $('pick').onchange = e => { const l = [...e.target.files]; e.target.value = ''; if (l.length) addFiles(l); };
 $('clear').onclick = () => { files = []; used = []; isExample = false; note(''); refresh(); };
-$('example').onclick = () => { files = []; exampleFiles().forEach(push); isExample = true; note(''); refresh(true); };
+$('example').onclick = () => { if (location.hash) history.pushState(null, '', location.pathname + location.search); files = []; exampleFiles().forEach(push); isExample = true; note(''); refresh(true); };
 $('files').onchange = e => { const d = e.target.dataset, f = files.find(x => x.id === +(d.on ?? d.type)); if (!f) return; if ('on' in d) f.on = e.target.checked; else f.traced = e.target.value === 'traced'; refresh(); };
 $('files').onclick = e => { const id = e.target.dataset.rm; if (id !== undefined) { files = files.filter(f => f.id !== +id); if (!files.length) isExample = false; refresh(true); } };
 $('limit').oninput = () => { if (res) { drawSpots(); drawAnswer(); drawMap(); } };
@@ -229,4 +231,34 @@ addEventListener('dragleave', e => { if (isFile(e) && --depth <= 0) { depth = 0;
 addEventListener('dragover', e => { if (isFile(e)) e.preventDefault(); });
 addEventListener('drop', e => { if (!isFile(e)) return; e.preventDefault(); depth = 0; $('drop').hidden = true; addFiles([...e.dataTransfer.files]); });
 let lastW = 0; const sized = new ResizeObserver(() => { const w = $('charts').clientWidth; if (w !== lastW) { lastW = w; if (map) map.invalidateSize(); drawCharts(); } }); sized.observe($('charts'));
-$('example').click();
+
+/* ---------- views: introduction, results, about ---------- */
+function view() {
+  const v = location.hash === '#about' ? 'about' : files.length ? 'results' : 'intro', was = document.body.dataset.view;
+  document.body.dataset.view = v; $('back').hidden = !(v === 'about' && files.length); $('example').hidden = files.length > 0;
+  $('home').textContent = files.length ? 'Results' : 'Home';
+  $('toabout').toggleAttribute('aria-current', v === 'about'); $('home').toggleAttribute('aria-current', v !== 'about');
+  if (was && was !== v) scrollTo(0, 0);
+  // The map and charts cannot measure themselves while hidden.
+  if (v === 'results' && was !== v && res) { map.invalidateSize(); drawCharts(); }
+}
+addEventListener('hashchange', view);
+for (const id of ['home', 'back']) $(id).onclick = e => { e.preventDefault(); if (location.hash) history.pushState(null, '', location.pathname + location.search); view(); };
+addEventListener('popstate', view);
+
+/* ---------- about: one point solved by least squares ---------- */
+function drawPoint() {
+  const P = [['Watch A', +$('la').value, 3, 'var(--f0)'], ['Watch B', +$('lb').value, 3, 'var(--f1)'], ['Phone', +$('lp').value, 6, 'var(--f2)']], X = v => 320 + v * 16;
+  const w = P.map(p => p[2] ** -2), est = P.reduce((a, p, i) => a + p[1] * w[i], 0) / w.reduce((a, b) => a + b), avg = P.reduce((a, p) => a + p[1], 0) / 3;
+  const side = v => Math.abs(v) < .05 ? 'on the centre line' : `${Math.abs(v).toFixed(1)} m ${v > 0 ? 'right' : 'left'}`;
+  $('lsq').innerHTML = [-15, -10, -5, 0, 5, 10, 15].map(v => `<line x1="${X(v)}" x2="${X(v)}" y1="14" y2="172" stroke="var(--line)"/><text x="${X(v)}" y="196" text-anchor="middle">${v ? Math.abs(v) + ' m' : '0'}</text>`).join('') +
+    `<line x1="${X(avg)}" x2="${X(avg)}" y1="14" y2="172" stroke="var(--dim)" stroke-width="2" stroke-dasharray="5 5"/><line x1="${X(est)}" x2="${X(est)}" y1="14" y2="172" stroke="var(--ink)" stroke-width="5" stroke-linecap="round"/>` +
+    P.map((p, i) => `<line x1="${X(p[1] - p[2])}" x2="${X(p[1] + p[2])}" y1="${42 + i * 50}" y2="${42 + i * 50}" stroke="${p[3]}" stroke-width="4" stroke-linecap="round" opacity=".45"/><circle cx="${X(p[1])}" cy="${42 + i * 50}" r="9" fill="${p[3]}" stroke="var(--soft)" stroke-width="2"/>`).join('');
+  $('lsqout').innerHTML = `<b>Least squares: ${side(est)}</b> (solid line)<br>Plain average: ${side(avg)} (dashed line)`;
+}
+for (const id of ['la', 'lb', 'lp']) $(id).oninput = drawPoint;
+drawPoint();
+// Average error in metres over 12 simulated routes each: [set, estimate, best single file].
+$('bars').innerHTML = [['Two similar files', 2.8, 3.9], ['Three files of mixed quality', 2.4, 3.0], ['Five files, one poor', 1.8, 2.9], ['Three files, one with a bad stretch', 2.1, 3.0]].map(([n, a, b]) => `<div><b>${n}</b><span><i class="est" style="width:${a / 4 * 100}%"></i>${a.toFixed(1)} m estimate</span><span><i style="width:${b / 4 * 100}%"></i>${b.toFixed(1)} m best file</span></div>`).join('');
+
+refresh();
