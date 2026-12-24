@@ -6,7 +6,7 @@ A web page that compares several GPX recordings of one route, estimates the true
 
 1. **Overlap check.** Files that share at least half of the shorter one's length (within 25 m) are grouped. Files that don't match are left out, and can be switched back on by hand.
 2. **Route estimate.** Files are lined up in order along the route, then a robust weighted least squares fit finds the line closest to all of them. Reversed files, partial files, loops with different start points, detours and recording gaps are handled.
-3. **Different routes.** Where a file runs more than 25 m from the others, that stretch is ignored in the estimate and the comparison, and listed on the page.
+3. **Different routes.** Where a file runs more than 25 m from the others, that stretch is ignored in the estimate and the comparison, and listed on the page. The lead-in and lead-out (up to 400 m each) are part of it, and so are different starts and finishes.
 4. **Accuracy.** Sideways and elevation accuracy are reported separately, for the whole route and at each point.
 5. **Deviations.** On the map the route turns redder, and the files separate, as they move apart (from 12 m to 25 m). When zoomed out the gaps are drawn wider than life, and the key says by how much. The worst stretches are ranked and say which file is the odd one out.
 6. **Optional snap.** On request it suggests a version snapped to nearby OpenStreetMap paths. The estimate itself never uses map data.

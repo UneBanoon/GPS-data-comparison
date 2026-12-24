@@ -90,3 +90,45 @@ test('drawn offsets follow a detour without a break, and are missing where a fil
   for (let i = 1; i < n; i++) assert.ok(Math.hypot(d.dx[i] - d.dx[i - 1], d.dy[i] - d.dy[i - 1]) < 25);
   assert.ok(Number.isNaN(r.shift[2].dx[Math.floor(n * .2)]) && Number.isFinite(r.shift[2].dx[Math.floor(n * .8)]));
 });
+
+// Splits: every file has only 1.5 m of error, so anything listed over 14 m comes from the split itself
+// (12 m is where a file counts as settled again, plus a little for the error).
+// away(d) gives metres to the side of the shared path at distance d along it.
+const ramp = (d, a, b) => Math.max(0, Math.min(1, (d - a) / (b - a)));
+function split(aways, seed = 6, length = 3000) {
+  const R = S.random(seed), P = S.gentle(length);
+  const files = aways.map(f => {
+    const Q = P.map((p, i) => { const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]), v = f ? f(i * 2) : 0; return v === null ? null : [p[0] + (b[1] - a[1]) / l * v, p[1] - (b[0] - a[0]) / l * v]; }).filter(Boolean);
+    return S.record(R, Q, { sig: 1.5, every: 3 });
+  });
+  return { r: analyse(files), P };
+}
+const fork = (a, b, c, d, w) => x => w * ramp(x, a, b) * (1 - ramp(x, c, d));
+for (const [name, aways] of Object.entries({
+  'two files, slow split and rejoin': [null, fork(800, 1100, 1700, 2000, 150)],
+  'two files, sharp split': [null, fork(1000, 1040, 1700, 1740, 150)],
+  'one of three files': [null, null, fork(800, 1100, 1700, 2000, 150)],
+  'two files against two': [null, null, fork(800, 1100, 1700, 2000, 150), fork(800, 1100, 1700, 2000, 150)],
+  'a route that crosses the shared one': [null, null, x => 120 * (ramp(x, 600, 800) - 2 * ramp(x, 1200, 1500) + ramp(x, 2000, 2200))],
+  'different start, joining far away': [null, null, x => 200 * (1 - ramp(x, 200, 600))],
+  'different start, joining from close by': [null, null, x => 20 * (1 - ramp(x, 60, 200))],
+  'different start, two files': [null, x => 20 * (1 - ramp(x, 60, 200))],
+  'different end': [null, null, x => 200 * ramp(x, 2400, 2900)],
+  'a file that starts part way, off to the side': [null, null, x => x < 700 ? null : 22 * (1 - ramp(x, 760, 900))]
+})) test(`a split is not listed as a difference: ${name}`, () => {
+  for (const seed of [6, 7, 8]) {
+    const { r, P } = split(aways, seed), found = findSpots(r, 14).map(s => `${r.s[s.a].toFixed(0)}-${r.s[s.b].toFixed(0)} m, ${s.size.toFixed(0)} m apart`);
+    assert.deepEqual(found, []);
+    assert.ok(findIgnored(r).some(s => s.kind === 'route'));
+    // With a majority on the shared path the estimate must stay on it, junctions included.
+    if (aways.filter(a => !a).length > aways.length / 2) assert.ok(Math.max(...S.errors(r.route, P)) < 7, 'the route was pulled aside');
+  }
+});
+
+test('a real deviation that stays under the limit is still listed', () => {
+  for (const aways of [[null, fork(1000, 1100, 1200, 1300, 20)], [null, null, fork(1000, 1100, 1200, 1300, 20)]]) {
+    const { r } = split(aways), s = findSpots(r, 12);
+    assert.equal(s.length, 1); assert.ok(s[0].size > 15 && r.s[s[0].at] > 1050 && r.s[s[0].at] < 1250);
+    assert.ok(r.files.every(f => f.cover > .97));
+  }
+});

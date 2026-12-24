@@ -6,7 +6,10 @@
 const R = 6371008.8, RAD = Math.PI / 180;
 const CAP = 60;            // m: cost limit when lining files up, so a detour cannot drag the match about
 const LIMIT = 25;          // m: a file further than this from the others is on a different route there, and is ignored
-const REJOIN = 8;          // m: an ignored stretch lasts until the file is back this close
+const REJOIN = 8;          // m: a split lasts until the file is back this close,
+const SETTLE = 12;         // m: and then stays within this
+const SETTLED = 40;        // m: for this far along the route
+const LEAD = 400;          // m: the longest lead-in or lead-out put down to a split
 const FLOOR = 1.5;         // m: no file is ever trusted to better than this
 const CORNER = 5;          // m: length scale of the smoothing term
 
@@ -224,30 +227,46 @@ function analyse(tracks, progress = () => {}) {
       }
       return m;
     });
-    // At each point keep the largest group of recordings linked by steps of LIMIT or less, and ignore the rest.
     const far = (a, b, i) => Math.hypot(all[a].x[i] - all[b].x[i], all[a].y[i] - all[b].y[i]), cx = new Float64Array(n).fill(NaN), cy = new Float64Array(n);
-    for (let i = 0; i < n; i++) {
+    // The largest group of recordings at point i linked by steps of `link` metres or less.
+    const crowd = (i, link) => {
       const left = []; for (let k = 0; k < K; k++) if (vote[k] && all[k].here[i]) left.push(k);
       let best = null;
       while (left.length) {
-        const g = [left.shift()]; for (let q = 0; q < g.length; q++) for (let j = left.length - 1; j >= 0; j--) if (far(g[q], left[j], i) <= LIMIT) g.push(left.splice(j, 1)[0]);
+        const g = [left.shift()]; for (let q = 0; q < g.length; q++) for (let j = left.length - 1; j >= 0; j--) if (far(g[q], left[j], i) <= link) g.push(left.splice(j, 1)[0]);
         // Even split: stay with the file the line started from, so it does not hop between routes.
         const score = g.length + (g.includes(ref) ? .5 : 0); if (!best || score > best.score) best = { g, score };
       }
-      if (!best) continue;
-      for (const k of best.g) all[k].ok[i] = 1;
-      cx[i] = median(best.g.map(k => all[k].x[i])); cy[i] = median(best.g.map(k => all[k].y[i]));
-      for (let k = 0; k < K; k++) if (!vote[k] && all[k].here[i] && best.g.some(q => far(k, q, i) <= LIMIT)) all[k].ok[i] = 1;
+      return best ? best.g : [];
+    };
+    const kept = [];
+    for (let i = 0; i < n; i++) {
+      const g = kept[i] = crowd(i, LIMIT); if (!g.length) continue;
+      for (const k of g) all[k].ok[i] = 1;
+      cx[i] = median(g.map(k => all[k].x[i])); cy[i] = median(g.map(k => all[k].y[i]));
+      for (let k = 0; k < K; k++) if (!vote[k] && all[k].here[i] && g.some(q => far(k, q, i) <= LIMIT)) all[k].ok[i] = 1;
     }
-    // The way out to a different route, and the way back, belong to it too.
+    // The way out to a different route and the way back belong to it too, and so does the way in
+    // from a different start or out to a different end. Walk along from each such place until the
+    // file has settled among the files that stayed on the route.
+    const settled = Math.ceil(SETTLED / h), lead = Math.ceil(LEAD / h), drop = [];
     for (let k = 0; k < K; k++) {
-      const m = all[k], was = m.ok.slice(), close = i => isNaN(cx[i]) || Math.hypot(m.x[i] - cx[i], m.y[i] - cy[i]) < REJOIN;
-      const others = i => { for (let q = 0; q < K; q++) if (q !== k && vote[q] && all[q].ok[i]) return true; return false; };
-      for (let i = 0; i < n; i++) if (m.here[i] && !was[i]) {
-        for (let j = i - 1; j >= 0 && was[j] && m.ok[j] && !close(j) && others(j); j--) m.ok[j] = 0;
-        for (let j = i + 1; j < n && was[j] && m.ok[j] && !close(j) && others(j); j++) m.ok[j] = 0;
+      const m = all[k], was = m.ok.slice();
+      for (const step of [1, -1]) for (let i = step > 0 ? 0 : n - 1; i >= 0 && i < n; i += step) {
+        const p = i - step; if (!was[i] || (p >= 0 && p < n && was[p])) continue;
+        // Compare with the files kept just before a split, or with the main group where this file begins or ends.
+        const split = p >= 0 && p < n && m.here[p], main = split ? kept[p] : crowd(i, SETTLE);
+        const mates = main.filter(q => q !== k); if (!mates.length || (!split && main.includes(k))) continue;
+        const apart = j => { let v = Infinity; for (const q of mates) if (all[q].here[j]) v = Math.min(v, far(k, q, j)); return v; };
+        let out = i; // the furthest point still counted as part of the split
+        for (let j = i, calm = 0; j >= 0 && j < n && was[j] && Math.abs(j - i) <= lead; j += step) {
+          const v = apart(j); if (v === Infinity) break;
+          if (v > SETTLE || (!calm && v > REJOIN)) { calm = 0; out = j + step; } else if (++calm > settled) break;
+        }
+        for (let j = i; j !== out; j += step) drop.push([k, j]);
       }
     }
+    for (const [k, j] of drop) all[k].ok[j] = 0;
     // Where the line itself is on the wrong branch, move it without discounting for distance.
     all.jump = new Uint8Array(n); for (let i = 0; i < n; i++) if (!isNaN(cx[i]) && Math.hypot(cx[i] - X[i][0], cy[i] - X[i][1]) > LIMIT * .6) all.jump[i] = 1;
     return all;
@@ -395,7 +414,7 @@ function findIgnored(r) {
     const state = i => r.ok[k][i] ? 0 : Number.isFinite(s.dx[i]) ? 1 : 2;
     for (let a = 0, i = 1; i <= n; i++) if (i === n || state(i) !== state(a)) {
       const b = i - 1, t = state(a); let at = a, size = 0; for (let j = a; j <= b; j++) { const v = Math.hypot(s.dx[j], s.dy[j]); if (v > size) { size = v; at = j; } }
-      if (t === 1 || (t === 2 && (b - a) * r.h > 60)) out.push({ kind: t === 1 ? 'route' : 'missing', k, a, b, at: t === 1 ? at : Math.round((a + b) / 2), size });
+      if ((t === 1 && (b - a) * r.h > 10) || (t === 2 && (b - a) * r.h > 60)) out.push({ kind: t === 1 ? 'route' : 'missing', k, a, b, at: t === 1 ? at : Math.round((a + b) / 2), size });
       a = i;
     }
   });

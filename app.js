@@ -98,7 +98,7 @@ function drawAnswer() {
   let over = 0; for (const v of r.spread) if (v >= lim) over++; over /= r.spread.length;
   const warn = [];
   const off = r.files.reduce((a, f) => a + f.ignored, 0);
-  if (off > 20) warn.push(`${km(off)} of recording was ignored because it runs more than ${LIMIT} m from the other files. It is listed under Biggest differences.`);
+  if (off > 20) warn.push(`${km(off)} of recording was ignored because it was on a different route from the other files, including where they split and rejoin. It is listed under Biggest differences.`);
   if (gps === 2) warn.push('With two recordings the route is simply the line between them. A third would show which one to trust.');
   if (used.filter(f => !f.traced).length < 2) warn.push('Fewer than two of these are GPS recordings, so traced files are being counted as if they were.');
   const span = f => { const t = f.pts.map(p => p.t).filter(Number.isFinite); return t.length ? [t[0], t.at(-1)] : null; }, rec = used.filter((_, k) => r.vote[k]).map(span).filter(Boolean);
@@ -131,7 +131,7 @@ function drawSpots() {
   ignored = findIgnored(res); $('skipbox').hidden = !ignored.length;
   if (ignored.length) {
     $('skipsum').textContent = `${ignored.length} ${ignored.length === 1 ? 'stretch' : 'stretches'} ignored`;
-    $('skips').innerHTML = ignored.map((s, i) => `<li><button data-skip="${i}"><span class="sw" style="background:var(--f${used[s.k].color})"></span><span>${nm(s.k)}</span><span class="m">${km(res.s[s.b] - res.s[s.a])}</span><span class="w">${km(res.s[s.a])} to ${km(res.s[s.b])}. ${s.kind === 'route' ? `More than ${LIMIT} m from the ${used.length > 2 ? 'other files' : 'other file'}, up to ${m(s.size)} m from the route.` : 'Nothing recorded here.'}</span></button></li>`).join('');
+    $('skips').innerHTML = ignored.map((s, i) => `<li><button data-skip="${i}"><span class="sw" style="background:var(--f${used[s.k].color})"></span><span>${nm(s.k)}</span><span class="m">${km(res.s[s.b] - res.s[s.a])}</span><span class="w">${km(res.s[s.a])} to ${km(res.s[s.b])}. ${s.kind === 'route' ? `On a different route, up to ${m(s.size)} m away.` : 'Nothing recorded here.'}</span></button></li>`).join('');
   }
   $('more').hidden = spots.length <= 8; $('more').textContent = allSpots ? 'Show the worst 8' : `Show all ${spots.length}`;
 }
