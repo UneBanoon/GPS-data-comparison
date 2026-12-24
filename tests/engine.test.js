@@ -1,5 +1,5 @@
 const test = require('node:test'), assert = require('node:assert/strict');
-const { analyse, overlap, findSpots } = require('../engine.js');
+const { analyse, overlap, findSpots, findIgnored, LIMIT } = require('../engine.js');
 const { snapRoute } = require('../snap.js');
 const S = require('./simulate.js');
 
@@ -50,10 +50,22 @@ test('elevation offsets are recovered', () => {
   assert.ok(Math.abs(r.vert.files[2].bias - r.vert.files[0].bias - 20) < 2);
 });
 
-test('a detour is reported as one stretch where that file left the route', () => {
+test('a different route is ignored and listed, not compared', () => {
   const { r } = trial([{ sig: 3 }, { sig: 3, detour: [.4, .6, 200] }, { sig: 3 }], [4]);
-  const s = findSpots(r, 15).filter(x => x.who[0].k === 1);
-  assert.equal(s[0].kind, 'left'); assert.ok(s[0].size > 100);
+  const s = findIgnored(r).filter(x => x.k === 1);
+  assert.equal(s.length, 1); assert.equal(s[0].kind, 'route'); assert.ok(s[0].size > 100 && s[0].b - s[0].a > 100);
+  assert.ok(r.files[1].worst < LIMIT + 5 && Math.max(...r.apart) < 2 * LIMIT);
+  assert.ok(!findSpots(r, 15).some(x => x.size > 2 * LIMIT));
+});
+
+test('the route follows the majority even where the starting file strays', () => {
+  const t = trial([{ sig: 3, detour: [.1, .25, 180] }, { sig: 3, detour: [.4, .55, 180] }, { sig: 3, detour: [.7, .85, 180] }], [1, 2, 3, 4]);
+  assert.ok(t.est < 4, `error ${t.est.toFixed(1)} m`);
+});
+
+test('two files on different routes are not compared there', () => {
+  const { r } = trial([{ sig: 3 }, { sig: 3, detour: [.4, .6, 200] }], [4]);
+  assert.ok(Math.max(...r.apart) <= LIMIT + 1); assert.ok(findIgnored(r).some(s => s.kind === 'route'));
 });
 
 test('a loop recorded from another starting point lines up', () => {
@@ -74,7 +86,7 @@ test('snapping stays on one of two parallel paths and leaves the rest alone', ()
 test('drawn offsets follow a detour without a break, and are missing where a file is absent', () => {
   const { r } = trial([{ sig: 3 }, { sig: 3, detour: [.4, .6, 200] }, { sig: 3, from: .5 }], [4]);
   const n = r.X.length, d = r.shift[1], size = Array.from(d.dx, (x, i) => Math.hypot(x, d.dy[i]));
-  assert.ok(size.every(Number.isFinite)); assert.ok(Math.max(...size) > 150 && Math.max(...r.apart) > 150);
+  assert.ok(size.every(Number.isFinite)); assert.ok(Math.max(...size) > 150);
   for (let i = 1; i < n; i++) assert.ok(Math.hypot(d.dx[i] - d.dx[i - 1], d.dy[i] - d.dy[i - 1]) < 25);
   assert.ok(Number.isNaN(r.shift[2].dx[Math.floor(n * .2)]) && Number.isFinite(r.shift[2].dx[Math.floor(n * .8)]));
 });

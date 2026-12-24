@@ -4,7 +4,9 @@
 // All geometry is in metres on a local flat grid.
 
 const R = 6371008.8, RAD = Math.PI / 180;
-const CAP = 60;            // m: beyond this a file is treated as off the shared route, not as GPS error
+const CAP = 60;            // m: cost limit when lining files up, so a detour cannot drag the match about
+const LIMIT = 25;          // m: a file further than this from the others is on a different route there, and is ignored
+const REJOIN = 8;          // m: an ignored stretch lasts until the file is back this close
 const FLOOR = 1.5;         // m: no file is ever trusted to better than this
 const CORNER = 5;          // m: length scale of the smoothing term
 
@@ -147,7 +149,7 @@ const project = (tracks, proj) => tracks.map(t => { const o = []; for (const p o
 
 // Overlap check, run before any route is estimated. share[a][b] = part of file a lying within NEAR of file b.
 // Files are grouped when at least MIN_SHARE of the shorter one lies along the other.
-const NEAR = 40, MIN_SHARE = .5;
+const NEAR = LIMIT, MIN_SHARE = .5;
 function overlap(tracks) {
   const proj = makeProjection(tracks), raw = project(tracks, proj), K = raw.length;
   const len = raw.map(P => P.length > 1 ? lengths(P)[P.length - 1] : 0);
@@ -200,17 +202,56 @@ function analyse(tracks, progress = () => {}) {
   // 2. Alternate: match every file to the current line, then re-solve the line.
   let X = T[ref], M, W, sigma = new Float64Array(K).fill(4);
   const search = Math.ceil(15 / h);
-  const match = () => T.map(P => {
-    const al = alignFine(X, P), n = X.length, m = { x: new Float64Array(n), y: new Float64Array(n), d: new Float64Array(n), ok: new Uint8Array(n), z: new Float64Array(n), at: new Float64Array(n) };
+  const match = () => {
+    const n = X.length;
+    const all = T.map(P => {
+      const al = alignFine(X, P), m = { x: new Float64Array(n), y: new Float64Array(n), d: new Float64Array(n), ok: new Uint8Array(n), here: new Uint8Array(n), z: new Float64Array(n), at: new Float64Array(n) };
+      const set = (i, f) => { const j = Math.min(P.length - 2, Math.floor(f)), w = f - j; m.at[i] = f; m.x[i] = P[j][0] + w * (P[j + 1][0] - P[j][0]); m.y[i] = P[j][1] + w * (P[j + 1][1] - P[j][1]); m.z[i] = P[j][2] + w * (P[j + 1][2] - P[j][2]); m.d[i] = Math.hypot(m.x[i] - X[i][0], m.y[i] - X[i][1]); };
+      for (let i = 0; i < n; i++) {
+        const q = foot(X[i], P, al.jl[i] - search, al.jh[i] + search); set(i, q.at);
+        // Past either end of a shorter file the nearest point is just its end: not a measurement.
+        m.here[i] = q.d < CAP && !((q.at <= 0 || q.at >= P.length - 1) && q.d > 2 * h) && !P[Math.min(P.length - 1, Math.floor(q.at) + 1)][3] ? 1 : 0;
+      }
+      // Far from the line, nearest points jump about. Pair the two by distance travelled instead.
+      for (let i = 0; i < n; i++) if (!m.here[i]) {
+        let b = i; while (b < n && !m.here[b]) b++;
+        if (i > 0 && b < n) {
+          const f0 = m.at[i - 1], f1 = m.at[b]; let gap = f1 < f0;
+          for (let j = Math.ceil(f0); j <= f1 + 1 && j < P.length; j++) if (P[j][3]) gap = true;
+          if (!gap) for (let j = i; j < b; j++) { set(j, f0 + (f1 - f0) * (j - i + 1) / (b - i + 1)); m.here[j] = 2; }
+        }
+        i = b;
+      }
+      return m;
+    });
+    // At each point keep the largest group of recordings linked by steps of LIMIT or less, and ignore the rest.
+    const far = (a, b, i) => Math.hypot(all[a].x[i] - all[b].x[i], all[a].y[i] - all[b].y[i]), cx = new Float64Array(n).fill(NaN), cy = new Float64Array(n);
     for (let i = 0; i < n; i++) {
-      const q = foot(X[i], P, al.jl[i] - search, al.jh[i] + search);
-      m.x[i] = q.x; m.y[i] = q.y; m.d[i] = q.d; m.at[i] = q.at;
-      const j = Math.min(P.length - 2, Math.floor(q.at)); m.z[i] = P[j][2] + (q.at - j) * (P[j + 1][2] - P[j][2]);
-      // Past either end of a shorter file the nearest point is just its end: not a measurement.
-      m.ok[i] = q.d < CAP && !((q.at <= 0 || q.at >= P.length - 1) && q.d > 2 * h ) && !P[Math.min(P.length - 1, Math.floor(q.at) + 1)][3] ? 1 : 0;
+      const left = []; for (let k = 0; k < K; k++) if (vote[k] && all[k].here[i]) left.push(k);
+      let best = null;
+      while (left.length) {
+        const g = [left.shift()]; for (let q = 0; q < g.length; q++) for (let j = left.length - 1; j >= 0; j--) if (far(g[q], left[j], i) <= LIMIT) g.push(left.splice(j, 1)[0]);
+        // Even split: stay with the file the line started from, so it does not hop between routes.
+        const score = g.length + (g.includes(ref) ? .5 : 0); if (!best || score > best.score) best = { g, score };
+      }
+      if (!best) continue;
+      for (const k of best.g) all[k].ok[i] = 1;
+      cx[i] = median(best.g.map(k => all[k].x[i])); cy[i] = median(best.g.map(k => all[k].y[i]));
+      for (let k = 0; k < K; k++) if (!vote[k] && all[k].here[i] && best.g.some(q => far(k, q, i) <= LIMIT)) all[k].ok[i] = 1;
     }
-    return m;
-  });
+    // The way out to a different route, and the way back, belong to it too.
+    for (let k = 0; k < K; k++) {
+      const m = all[k], was = m.ok.slice(), close = i => isNaN(cx[i]) || Math.hypot(m.x[i] - cx[i], m.y[i] - cy[i]) < REJOIN;
+      const others = i => { for (let q = 0; q < K; q++) if (q !== k && vote[q] && all[q].ok[i]) return true; return false; };
+      for (let i = 0; i < n; i++) if (m.here[i] && !was[i]) {
+        for (let j = i - 1; j >= 0 && was[j] && m.ok[j] && !close(j) && others(j); j--) m.ok[j] = 0;
+        for (let j = i + 1; j < n && was[j] && m.ok[j] && !close(j) && others(j); j++) m.ok[j] = 0;
+      }
+    }
+    // Where the line itself is on the wrong branch, move it without discounting for distance.
+    all.jump = new Uint8Array(n); for (let i = 0; i < n; i++) if (!isNaN(cx[i]) && Math.hypot(cx[i] - X[i][0], cy[i] - X[i][1]) > LIMIT * .6) all.jump[i] = 1;
+    return all;
+  };
   const weights = () => {
     const n = X.length;
     // Error of each file. Comparing files in pairs, not with the estimate, stops one file from pulling
@@ -230,7 +271,7 @@ function analyse(tracks, progress = () => {}) {
     if (V < K) for (let k = 0; k < K; k++) if (!vote[k]) { const v = []; for (let i = 0; i < n; i += 2) if (M[k].ok[i]) v.push(M[k].d[i] ** 2); if (v.length) sigma[k] = Math.max(FLOOR, Math.sqrt(median(v) / .455)); }
     return M.map((m, k) => {
       const w = new Float64Array(n), c = 2.4 * sigma[k];
-      for (let i = 0; i < n; i++) if (vote[k] && m.ok[i]) w[i] = sigma[k] ** -2 * (V < 3 ? 1 : 1 / (1 + (m.d[i] / c) ** 2));
+      for (let i = 0; i < n; i++) if (vote[k] && m.ok[i]) w[i] = sigma[k] ** -2 * (V < 3 || M.jump[i] ? 1 : 1 / (1 + (m.d[i] / c) ** 2));
       return w;
     });
   };
@@ -258,25 +299,12 @@ function analyse(tracks, progress = () => {}) {
       if (vote[k] && M[k].ok[i]) count[i]++;
     }
   }
-  // Where each file runs relative to the route, for drawing. Off the shared route (a detour) the two are
-  // paired by distance travelled, so the drawn line stays continuous. Not a number: the file is absent.
-  const shift = M.map((m, k) => {
-    const P = T[k], dx = new Float64Array(n).fill(NaN), dy = new Float64Array(n).fill(NaN);
-    for (let i = 0; i < n; i++) {
-      if (m.ok[i]) { dx[i] = m.x[i] - X[i][0]; dy[i] = m.y[i] - X[i][1]; continue; }
-      let b = i; while (b < n && !m.ok[b]) b++;
-      if (i > 0 && b < n) {
-        const f0 = m.at[i - 1], f1 = m.at[b]; let gap = f1 < f0;
-        for (let j = Math.ceil(f0); j <= f1 + 1 && j < P.length; j++) if (P[j][3]) gap = true;
-        if (!gap) for (let j = i; j < b; j++) { const f = f0 + (f1 - f0) * (j - i + 1) / (b - i + 1), q = Math.min(P.length - 2, Math.floor(f)), w = f - q; dx[j] = P[q][0] + w * (P[q + 1][0] - P[q][0]) - X[j][0]; dy[j] = P[q][1] + w * (P[q + 1][1] - P[q][1]) - X[j][1]; }
-      }
-      i = b - 1;
-    }
-    return { dx, dy };
-  });
+  // Where each file runs relative to the route, for drawing. Not a number where the file is absent.
+  // Ignored stretches keep their position here but have ok = 0.
+  const shift = M.map(m => ({ dx: Float64Array.from(m.x, (v, i) => m.here[i] ? v - X[i][0] : NaN), dy: Float64Array.from(m.y, (v, i) => m.here[i] ? v - X[i][1] : NaN) }));
   // Widest distance between any two files at each point.
   const apart = new Float64Array(n);
-  for (let i = 0; i < n; i++) for (let a = 0; a < K; a++) for (let b = a + 1; b < K; b++) { const v = Math.hypot(shift[a].dx[i] - shift[b].dx[i], shift[a].dy[i] - shift[b].dy[i]); if (v > apart[i]) apart[i] = v; }
+  for (let i = 0; i < n; i++) for (let a = 0; a < K; a++) for (let b = a + 1; b < K; b++) if (M[a].ok[i] && M[b].ok[i]) { const v = Math.hypot(shift[a].dx[i] - shift[b].dx[i], shift[a].dy[i] - shift[b].dy[i]); if (v > apart[i]) apart[i] = v; }
 
   const pooledVar = median(Array.from(sigma).filter((_, k) => vote[k])) ** 2, chi = new Float64Array(n), all = new Uint8Array(n).fill(1);
   for (let i = 0; i < n; i++) {
@@ -302,7 +330,7 @@ function analyse(tracks, progress = () => {}) {
     for (let i = 0; i < n; i++) if (M[k].ok[i]) { d.push(M[k].d[i]); if (M[k].d[i] > worst) { worst = M[k].d[i]; at = i; } }
     let sum = 0, share = 0, c = 0;
     for (let i = 0; i < n; i++) if (M[k].ok[i]) { let tot = 0; for (let q = 0; q < K; q++) tot += W[q][i]; share += W[k][i] / tot; c++; sum += off[k][i]; }
-    return { typical: median(d), p95: quantile(d, .95), worst, at, bias: c ? sum / c : 0, share: c ? share / c : 0, cover: d.length / n, len: rawLen[k], flip: how[k].flip, shift: how[k].shift, z: vert && vert.files[k] };
+    return { typical: median(d), p95: quantile(d, .95), worst, at, bias: c ? sum / c : 0, share: c ? share / c : 0, cover: d.length / n, ignored: M[k].here.reduce((a, v, i) => a + (v && !M[k].ok[i] ? h : 0), 0), len: rawLen[k], flip: how[k].flip, shift: how[k].shift, z: vert && vert.files[k] };
   });
   return {
     h, s, X, raw, off, ok: M.map(m => m.ok), spread, conf, count, files, sigma: Array.from(sigma),
@@ -356,16 +384,25 @@ function findSpots(r, limit) {
     let at = a; for (let i = a; i <= b; i++) if (r.ok[k][i] && Math.abs(o[i]) > Math.abs(o[at])) at = i;
     out.push({ kind: 'traced', a, b, at, size: Math.abs(o[at]), who: [{ k, d: Math.abs(o[at]) }] });
   } });
-  r.off.forEach((o, k) => { for (const [a, b] of runs(i => !r.ok[k][i], 60)) {
-    let at = a; for (let i = a; i <= b; i++) if (Math.abs(o[i]) > Math.abs(o[at])) at = i;
-    out.push({ kind: a === 0 || b === n - 1 ? 'missing' : 'left', a, b, at, size: Math.abs(o[at]), who: [{ k, d: Math.abs(o[at]) }] });
-  } });
-  // The shoulders of a detour belong to the detour, not in the list as separate spots.
-  for (const l of out.filter(s => s.kind === 'left')) for (const s of out) if (s.kind === 'spread' && s.who[0].k === l.who[0].k && s.a <= l.b + join && s.b >= l.a - join) { l.a = Math.min(l.a, s.a); l.b = Math.max(l.b, s.b); s.gone = true; }
-  return out.filter(s => !s.gone).sort((x, y) => (x.kind === 'missing') - (y.kind === 'missing') || y.size - x.size);
+  return out.sort((x, y) => y.size - x.size);
 }
 
-if (typeof module !== 'undefined') module.exports = { analyse, overlap, findSpots, makeProjection, lengths, foot };
+// Stretches of one file that were left out because it was more than LIMIT from the others,
+// or because it has nothing recorded there.
+function findIgnored(r) {
+  const n = r.X.length, out = [];
+  r.shift.forEach((s, k) => {
+    const state = i => r.ok[k][i] ? 0 : Number.isFinite(s.dx[i]) ? 1 : 2;
+    for (let a = 0, i = 1; i <= n; i++) if (i === n || state(i) !== state(a)) {
+      const b = i - 1, t = state(a); let at = a, size = 0; for (let j = a; j <= b; j++) { const v = Math.hypot(s.dx[j], s.dy[j]); if (v > size) { size = v; at = j; } }
+      if (t === 1 || (t === 2 && (b - a) * r.h > 60)) out.push({ kind: t === 1 ? 'route' : 'missing', k, a, b, at: t === 1 ? at : Math.round((a + b) / 2), size });
+      a = i;
+    }
+  });
+  return out.sort((x, y) => x.a - y.a);
+}
+
+if (typeof module !== 'undefined') module.exports = { analyse, overlap, LIMIT, findIgnored, findSpots, makeProjection, lengths, foot };
 else if (typeof window === 'undefined') self.onmessage = e => {
   try { self.postMessage({ id: e.data.id, result: e.data.check ? overlap(e.data.tracks) : analyse(e.data.tracks, msg => self.postMessage({ id: e.data.id, msg })) }); }
   catch (err) { self.postMessage({ id: e.data.id, error: String(err.message || err) }); }

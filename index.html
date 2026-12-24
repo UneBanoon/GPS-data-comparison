@@ -12,9 +12,10 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<nav><a href="#" data-go="" class="brand">True route finder</a>
+  <div><a href="#" data-go="" id="home">Home</a><a href="#results" data-go="results" id="toresults" hidden>Results</a><a href="#about" data-go="about" id="toabout">About</a></div></nav>
 <header>
   <img class="art" src="hero.svg" alt="" width="1600" height="560">
-  <nav><a href="#" id="home">Home</a><a href="#about" id="toabout">About</a></nav>
   <div class="title">
     <h1>True route finder</h1>
     <p>Compare GPS recordings of the same route and find where it really goes.</p>
@@ -22,7 +23,7 @@
       <label class="btn main" for="pick">Add GPX files</label>
       <input id="pick" type="file" multiple accept=".gpx,.tcx,application/gpx+xml,text/xml,application/xml,application/octet-stream">
       <button id="example" class="btn">See an example</button>
-      <a href="#" id="back" class="btn">Back to your results</a>
+      <a href="#results" data-go="results" id="back" class="btn" hidden>Back to results</a>
     </div>
   </div>
 </header>
@@ -38,7 +39,7 @@
   <div class="two">
     <div><h2>For the best result</h2>
       <p>Use three or more recordings, ideally from different days. With only two, the estimate is simply the line between them, because nothing shows which one is right.</p>
-      <p><a href="#about">How the estimate works</a></p></div>
+      <p><a href="#about" data-go="about">How the estimate works</a></p></div>
     <div><h2>Your files stay with you</h2>
       <p>Everything is calculated in your browser, and your recordings are never uploaded. The map background comes from OpenStreetMap, or Esri for satellite, and they can see the area you are viewing.</p></div>
   </div>
@@ -87,9 +88,10 @@
     <div id="diff">
     <h2>Biggest differences</h2>
     <label class="slide" for="limit">Show differences over <output id="limitv">15</output> m
-      <input type="range" id="limit" min="3" max="50" value="15"></label>
+      <input type="range" id="limit" min="3" max="25" value="15"></label>
     <ol id="spots"></ol>
     <button id="more" class="link" hidden>Show all</button>
+    <details id="skipbox" hidden><summary id="skipsum"></summary><ol id="skips"></ol></details>
     </div>
   </section>
 
@@ -112,7 +114,7 @@
       <button id="unsnap" class="btn">Remove suggestion</button>
     </div>
   </section>
-
+  <p class="pagenav"><a class="btn" href="#" data-go="">Home</a><a class="btn" href="#about" data-go="about">How the estimate works</a></p>
 </main>
 
 <article id="aboutpage" class="page">
@@ -120,7 +122,7 @@
   <p class="lead">Every GPS recording is a little wrong, and each is wrong in its own way. Put several together and much of that error cancels out. The method for combining them is called least squares.</p>
 
   <div class="step"><svg viewBox="0 0 320 150" aria-hidden="true"><path class="a" d="M10 62C60 20 100 100 150 66S240 30 310 58"/><path class="b" d="M10 70C62 34 98 92 152 74S236 42 310 50"/><path class="x" d="M10 132C80 108 150 146 310 112"/></svg>
-    <div><h3>1. Check the files overlap</h3><p>Two files count as the same route when at least half of the shorter one lies within 40 m of the other. Files that don’t match are left out, though you can switch them back on.</p></div></div>
+    <div><h3>1. Check the files overlap</h3><p>Two files count as the same route when at least half of the shorter one lies within 25 m of the other. Files that don’t match are left out, though you can switch them back on.</p><p>If one file goes more than 25 m from the rest partway along, that stretch is treated as a different route and ignored. Everything else in the file still counts.</p></div></div>
   <div class="step"><svg viewBox="0 0 320 150" aria-hidden="true"><path class="tie" d="M28 57V93M81 41V74M134 57V80M187 77V99M240 65V106M293 48V84"/><path class="a" d="M10 62L70 38L150 62L205 84L310 42"/><path class="b" d="M10 98L48 84L110 68L160 92L250 108L310 76"/><g class="da"><circle cx="28" cy="55" r="4"/><circle cx="81" cy="41" r="4"/><circle cx="134" cy="57" r="4"/><circle cx="187" cy="77" r="4"/><circle cx="240" cy="70" r="4"/><circle cx="293" cy="49" r="4"/></g><g class="db"><circle cx="28" cy="91" r="4"/><circle cx="81" cy="75.5" r="4"/><circle cx="134" cy="79" r="4"/><circle cx="187" cy="97" r="4"/><circle cx="240" cy="106" r="4"/><circle cx="293" cy="85" r="4"/></g></svg>
     <div><h3>2. Match points along the route</h3><p>No two devices record points in the same places. So each file is treated as a continuous line, and the files are lined up in order from start to finish. About every 3 m, or further apart on very long routes, the tool finds the nearest spot on each file. Those spots are repeated measurements of one place.</p></div></div>
 
@@ -147,7 +149,7 @@
     <div><dt>Sideways accuracy</dt><dd>How far the estimated line is likely to be from the true one, left or right. It is worked out at every point, and the headline is the middle value.</dd></div>
     <div><dt>Elevation accuracy</dt><dd>The likely height error, including doubt about each file’s offset. It is usually larger than the sideways figure.</dd></div>
     <div><dt>Biggest differences</dt><dd>The stretches where your files disagree most, which file is the odd one out, and how good the estimate is there.</dd></div>
-    <div><dt>Map colours</dt><dd>The route has no colour where the files are within 10 m of each other. It turns redder as they move apart, up to 40 m or more, and the lines separate. Gaps are drawn wider than life when zoomed out.</dd></div>
+    <div><dt>Map colours</dt><dd>The route has no colour where the files are within 12 m of each other. It turns redder as they move apart, up to 25 m, and the lines separate. Dotted grey lines are stretches that were ignored. Gaps are drawn wider than life when zoomed out.</dd></div>
     <div><dt>Say in the route</dt><dd>How much each file influenced the result. Traced files show “none”, because a line drawn on a map is not a GPS measurement.</dd></div>
     <div><dt>Height offset</dt><dd>How far above or below the combined height a file reads overall.</dd></div>
   </dl>
@@ -162,6 +164,7 @@
     <li><b>Which of two files is right.</b> With two recordings, the estimate is the line between them.</li>
     <li><b>Where you were at a given moment.</b> Only sideways error is corrected, not being ahead or behind along the path.</li>
   </ul>
+  <p class="pagenav"><a class="btn" href="#" data-go="">Home</a></p>
 </article>
 <div id="drop" hidden>Drop GPX files to add them</div>
 <script src="vendor/leaflet.js"></script>
